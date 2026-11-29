@@ -4624,7 +4624,7 @@ const PA_REDEEM_CODES: Record<string, {
   'HSTEST':          { krakenTest: 'herald_of_the_sleeper', multiUse: true, minBuild: 687, desc: 'Herald of the Sleeper test fight' },
   'BOSSEND':         { krakenEnd: true, multiUse: true, minBuild: 689, desc: 'Ends the active boss encounter' },
   'ENDBOSS':         { krakenEnd: true, multiUse: true, minBuild: 689, desc: 'Ends the active boss encounter' },
-  'XMASTEST':        { xmasTester: true, multiUse: true, minBuild: 694, desc: 'X-mas Event test access (no rewards)' },
+  // XMASTEST removed 2026-11-29: the X-mas tester period is over (event goes live 7.12.2026).
   // 100 Discord members (owner 2026-11-28): everyone once, never expires.
   'DISCORD100':      { diamonds: 200, harborItems: { patience_hourglass: 10 }, minBuild: 630, desc: 'Thank you for 100 Discord members! 200 Diamonds + 10 Patience Hourglasses!' },
 };

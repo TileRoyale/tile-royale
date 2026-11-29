@@ -36,7 +36,7 @@ export const EI_EVENT_WINDOWS: Record<string, { start: number; end: number; noRe
   // Real X-mas Event (owner 2026-11-27): 7.12.2026 10:00 Estonian time, 7 days.
   christmas_event_island: { start: Date.parse('2026-12-07T08:00:00Z'), end: Date.parse('2026-12-14T08:00:00Z') },
   // X-mas Event test version (redeem code XMASTEST, until 1.02.2027 EET): its own board, no rewards.
-  christmas_event_island_test: { start: Date.parse('2026-11-27T00:00:00Z'), end: Date.parse('2027-01-31T22:00:00Z'), noRewards: true },
+  christmas_event_island_test: { start: Date.parse('2026-11-27T00:00:00Z'), end: Date.parse('2026-11-29T12:00:00Z'), noRewards: true }, // tester period ended 2026-11-29
 };
 
 // A score sent a few minutes after the end (slow network, last tick) still counts.
