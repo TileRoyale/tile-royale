@@ -4619,6 +4619,7 @@ const PA_REDEEM_CODES: Record<string, {
   // illmage gift for a cool custom bobber (owner 2026-12-01): only for this player, single use.
   'BOBBER100IL':     { diamonds: 100, maxUses: 1, targetUid: 'vTYlQoIMiLS1ntXRzdRzI2SIHg13', desc: 'Thanks for the cool custom bobber! 100 Diamonds!' },
   'GIFT500VI':       { diamonds: 500, harborItems: { patience_hourglass: 25 }, minBuild: 630, maxUses: 1, targetUid: 'vIzl0c4uJcgC1AIrTyjY8u8FBun1', desc: '500 Diamonds + 25 Patience Hourglasses - enjoy!' },
+  'GIFT500LZ':       { diamonds: 500, harborItems: { patience_hourglass: 25 }, minBuild: 630, maxUses: 1, targetUid: '7LzQiI7OAJYhd5yVA4AW6vuDocg1', desc: '500 Diamonds + 25 Patience Hourglasses - enjoy!' },
   // Owner 2026-11-26: once per player, active 7 days (until end of 03.12 Estonian time).
   'LUCKYANGEL':      { harborItems: { patience_hourglass: 10 }, minBuild: 630, expires: '2026-12-03T21:59:59Z', desc: '10 Patience Hourglasses — enjoy!' },
   // Abyss bosses 4-7 test fights (owner 2026-11-26): repeatable, test mode, the bosses exist from Build 687.
