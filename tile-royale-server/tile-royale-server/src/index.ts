@@ -2262,6 +2262,10 @@ const PA_ZONE_ORDER = [
   // (player report, 2026-10-15: uid r1K3rVd5RscWDKnypgZlFIkVlBs1, recHighestZone sunless_grave,
   // cloud save stuck rejecting for days). Ordered by in-game depth, matching client ZONE_DATA.
   'twilight_shelf','midnight_reach','sunless_grave','hadal_frontier','abyss_entrance',
+  // Abyss Descent zones 6-10 (Ancient City Deep Descent) — missing here, so every save made while
+  // standing in one was rejected with invalid_zone (HTTP 400, player report 2026-12-03: Rakados,
+  // uid mX8k5Plr4LXpacIAwYo8FJDPFVF3, invalid_zone:sunken_outskirts).
+  'sunken_outskirts','aqueduct_quarter','archive_of_tides','temple_of_the_deep','abyss_gateway',
   'forgotten_isle',
   'emerald_cavern','amber_cavern','amethyst_cavern','ruby_cavern',
   'aquamarine_cavern','opal_cavern','obsidian_cavern','topaz_cavern',
@@ -2273,6 +2277,8 @@ const PA_ZONE_ORDER = [
   // tA5RIRmR6IXiCXC1W61mBETAciZ2, a3FWM5yQCWMStf68ANuskOdwgii2). Appended at the end since it
   // isn't part of the depth progression order.
   'anglers_competition_island',
+  // Client ZONE_DATA also has the Ancient City zone (same bug class, 2026-12-03).
+  'lost_civilization',
 ];
 const PA_BOBBER_IDS = ['basic_bobber','sensitive_bobber','heavy_bobber','electronic_bobber'];
 const PA_PEARL_UPGRADE_MAXLEVEL: Record<string, number> = {
