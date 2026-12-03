@@ -4640,6 +4640,8 @@ const PA_REDEEM_CODES: Record<string, {
   'DISCORD100':      { diamonds: 200, harborItems: { patience_hourglass: 10 }, minBuild: 630, desc: 'Thank you for 100 Discord members! 200 Diamonds + 10 Patience Hourglasses!' },
   // Owner 2026-12-03: thanks to Opticon for the new-player feedback; everyone once, never expires.
   'TNXOPTICON':      { diamonds: 100, harborItems: { patience_hourglass: 5 }, minBuild: 630, desc: 'Thanks Opticon! 100 Diamonds + 5 Patience Hourglasses!' },
+  // Owner 2026-12-03: same reward as TNXOPTICON, only for this player, single use.
+  'GIFT100ZV':       { diamonds: 100, harborItems: { patience_hourglass: 5 }, minBuild: 630, maxUses: 1, targetUid: 'ZV3mgnULx2MMdcx0oBKkRjhJRX33', desc: '100 Diamonds + 5 Patience Hourglasses - thank you!' },
 };
 
 // ── Angler's Canvas Bobber short share codes (2026-11-18) ────────────────────────────────
