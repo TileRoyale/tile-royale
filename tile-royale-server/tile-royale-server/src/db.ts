@@ -218,6 +218,17 @@ async function createTables(): Promise<void> {
     ALTER TABLE pa_mythic_state ADD COLUMN IF NOT EXISTS cooldown_until TIMESTAMPTZ;
     ALTER TABLE pa_mythic_state ADD COLUMN IF NOT EXISTS active_zones_json TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE pa_mythic_state ADD COLUMN IF NOT EXISTS fortune_high_water INTEGER;
+    -- Cthulhu Corruption: Corrupted Mythics. Own clock that runs only during eligible Corruption
+    -- Patch time; found items share pa_mythic_items (ranks, item stats and the sell endpoint).
+    CREATE TABLE IF NOT EXISTS pa_cc_mythic_state (
+      uid TEXT PRIMARY KEY,
+      hazard_progress DOUBLE PRECISION NOT NULL DEFAULT 0,
+      hazard_target DOUBLE PRECISION NOT NULL,
+      last_eval_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      pending BOOLEAN NOT NULL DEFAULT false,
+      pending_zone TEXT,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
     CREATE TABLE IF NOT EXISTS pa_mythic_items (
       uid TEXT NOT NULL,
       item_id TEXT NOT NULL,

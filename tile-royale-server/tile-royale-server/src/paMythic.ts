@@ -116,3 +116,48 @@ export function paMythicPick(zone: string, discoveries: Record<string, number>, 
   for (const entry of weighted) { roll -= entry.weight; if (roll < 0) return entry.id; }
   return weighted[weighted.length - 1].id;
 }
+
+// ── Cthulhu Corruption: Corrupted Mythics (client cthulhu_finds.js, owner 2026-12-05) ─────────────
+// One Corrupted Mythic per Open Seas fishing zone and per Maelstrom cavern. The clock advances only
+// while a Corruption Patch covers a zone where the player's automation works (own choice or Follow
+// Corruption Patches) and keeps its progress between Patches. Mean eligible days by Fortune:
+// 30 x (10/30)^clamp((Fortune - 180) / 140, 0, 1).
+export const PA_CC_MYTHIC_OPEN = ['pond', 'river', 'lake', 'bay', 'sea', 'ocean', 'trench'];
+export const PA_CC_MYTHIC_CAVERNS = ['emerald_cavern', 'amber_cavern', 'amethyst_cavern', 'ruby_cavern', 'aquamarine_cavern',
+  'opal_cavern', 'obsidian_cavern', 'topaz_cavern', 'sapphire_cavern', 'blue_diamond_cavern'];
+export const PA_CC_MYTHIC_ZONES = [...PA_CC_MYTHIC_OPEN, ...PA_CC_MYTHIC_CAVERNS];
+export const PA_CC_MYTHIC_ITEMS = PA_CC_MYTHIC_ZONES.map(z => 'ccm_' + z);
+export function paCcMythicMeanDays(fortune: number): number {
+  const x = Math.max(0, Math.min(1, ((Number(fortune) || 0) - 180) / 140));
+  return 30 * Math.pow(10 / 30, x);
+}
+// Eligible Patch time inside [fromMs, toMs) and the zone of the latest eligible stretch.
+export function paCcMythicEligible(save: any, fromMs: number, toMs: number): { ms: number; zone: string | null } {
+  const c = save?.corruption;
+  if (!c || !c.deciphered || !(toMs > fromMs)) return { ms: 0, zone: null };
+  const log: any[] = Array.isArray(c?.patches?.log) ? c.patches.log : [];
+  const follow = c?.patches?.follow || {};
+  const hasAuto = Array.isArray(save?.ownedAutomation) && save.ownedAutomation.length > 0;
+  if (!hasAuto) return { ms: 0, zone: null };
+  const auto: string[] = Array.isArray(save?.activeAutomationZones) ? save.activeAutomationZones : [];
+  const fisherOwn: string[] = Array.isArray(save?.activeFishermanZones) ? save.activeFishermanZones : [];
+  const fisher = fisherOwn.length ? fisherOwn : auto;
+  let ms = 0, zone: string | null = null, zoneAt = -Infinity;
+  for (const region of ['open', 'cavern']) {
+    const own = region === 'cavern' ? fisher : auto;
+    const list = log.filter(p => p && p.r === region && typeof p.z === 'string' && Number.isFinite(p.s) && Number.isFinite(p.e) && p.e > p.s);
+    const cuts = new Set<number>([fromMs, toMs]);
+    for (const p of list) { if (p.s > fromMs && p.s < toMs) cuts.add(p.s); if (p.e > fromMs && p.e < toMs) cuts.add(p.e); }
+    const pts = [...cuts].sort((a, b) => a - b);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const mid = (pts[i] + pts[i + 1]) / 2;
+      let best: any = null;
+      for (const p of list) if (p.s <= mid && mid < p.e && (!best || p.s >= best.s)) best = p;
+      if (!best || !PA_CC_MYTHIC_ZONES.includes(best.z)) continue;
+      if (!follow[region] && !own.includes(best.z)) continue;
+      ms += pts[i + 1] - pts[i];
+      if (pts[i + 1] > zoneAt) { zoneAt = pts[i + 1]; zone = best.z; }
+    }
+  }
+  return { ms, zone };
+}
