@@ -118,14 +118,19 @@ export function paMythicPick(zone: string, discoveries: Record<string, number>, 
 }
 
 // ── Cthulhu Corruption: Corrupted Mythics (client cthulhu_finds.js, owner 2026-12-05) ─────────────
-// One Corrupted Mythic per Open Seas fishing zone and per Maelstrom cavern. The clock advances only
+// One Corrupted Mythic per Open Seas fishing zone, per Maelstrom cavern and per Abyss Descent zone. The clock advances only
 // while a Corruption Patch covers a zone where the player's automation works (own choice or Follow
 // Corruption Patches) and keeps its progress between Patches. Mean eligible days by Fortune:
 // 30 x (10/30)^clamp((Fortune - 180) / 140, 0, 1).
 export const PA_CC_MYTHIC_OPEN = ['pond', 'river', 'lake', 'bay', 'sea', 'ocean', 'trench'];
 export const PA_CC_MYTHIC_CAVERNS = ['emerald_cavern', 'amber_cavern', 'amethyst_cavern', 'ruby_cavern', 'aquamarine_cavern',
   'opal_cavern', 'obsidian_cavern', 'topaz_cavern', 'sapphire_cavern', 'blue_diamond_cavern'];
-export const PA_CC_MYTHIC_ZONES = [...PA_CC_MYTHIC_OPEN, ...PA_CC_MYTHIC_CAVERNS];
+export const PA_CC_MYTHIC_ABYSS = ['twilight_shelf', 'midnight_reach', 'sunless_grave', 'hadal_frontier', 'abyss_entrance',
+  'sunken_outskirts', 'aqueduct_quarter', 'archive_of_tides', 'temple_of_the_deep', 'abyss_gateway'];
+// Submarine (abyss_unit) automation ids: the Abyss Patch region uses the Submarine pool (activeAbyssZones).
+const PA_CC_SUBMARINES = new Set(['bathyal_drone', 'lure_probe', 'spectral_trawler', 'hadal_harvester', 'ancient_collector',
+  'outskirts_scavenger', 'canal_dredger', 'tome_seeker', 'reliquary_hauler', 'rift_harvester']);
+export const PA_CC_MYTHIC_ZONES = [...PA_CC_MYTHIC_OPEN, ...PA_CC_MYTHIC_CAVERNS, ...PA_CC_MYTHIC_ABYSS];
 export const PA_CC_MYTHIC_ITEMS = PA_CC_MYTHIC_ZONES.map(z => 'ccm_' + z);
 export function paCcMythicMeanDays(fortune: number): number {
   const x = Math.max(0, Math.min(1, ((Number(fortune) || 0) - 180) / 140));
@@ -137,14 +142,18 @@ export function paCcMythicEligible(save: any, fromMs: number, toMs: number): { m
   if (!c || !c.deciphered || !(toMs > fromMs)) return { ms: 0, zone: null };
   const log: any[] = Array.isArray(c?.patches?.log) ? c.patches.log : [];
   const follow = c?.patches?.follow || {};
-  const hasAuto = Array.isArray(save?.ownedAutomation) && save.ownedAutomation.length > 0;
-  if (!hasAuto) return { ms: 0, zone: null };
+  const owned: any[] = Array.isArray(save?.ownedAutomation) ? save.ownedAutomation : [];
+  const hasSub = owned.some(o => o && PA_CC_SUBMARINES.has(o.id));
+  const hasOther = owned.some(o => o && !PA_CC_SUBMARINES.has(o.id));
+  if (!hasSub && !hasOther) return { ms: 0, zone: null };
+  const abyssOwn: string[] = Array.isArray(save?.activeAbyssZones) ? save.activeAbyssZones : [];
   const auto: string[] = Array.isArray(save?.activeAutomationZones) ? save.activeAutomationZones : [];
   const fisherOwn: string[] = Array.isArray(save?.activeFishermanZones) ? save.activeFishermanZones : [];
   const fisher = fisherOwn.length ? fisherOwn : auto;
   let ms = 0, zone: string | null = null, zoneAt = -Infinity;
-  for (const region of ['open', 'cavern']) {
-    const own = region === 'cavern' ? fisher : auto;
+  for (const region of ['open', 'cavern', 'abyss']) {
+    if (region === 'abyss' ? !hasSub : !hasOther) continue;
+    const own = region === 'cavern' ? fisher : region === 'abyss' ? abyssOwn : auto;
     const list = log.filter(p => p && p.r === region && typeof p.z === 'string' && Number.isFinite(p.s) && Number.isFinite(p.e) && p.e > p.s);
     const cuts = new Set<number>([fromMs, toMs]);
     for (const p of list) { if (p.s > fromMs && p.s < toMs) cuts.add(p.s); if (p.e > fromMs && p.e < toMs) cuts.add(p.e); }
