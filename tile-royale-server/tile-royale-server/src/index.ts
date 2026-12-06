@@ -5700,6 +5700,7 @@ app.get('/admin/pa/code-status', paAdminMiddleware, async (req, res) => {
   const result = codes.map(code => ({
     code,
     used: used.has(code),
+    count: (rows || []).filter((r: any) => r.code === code).length,
     ...(rows || []).find((r: any) => r.code === code) || {},
   }));
   res.json({ result });
