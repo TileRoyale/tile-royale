@@ -4717,6 +4717,8 @@ const PA_REDEEM_CODES: Record<string, {
   'TNXOPTICON':      { diamonds: 100, harborItems: { patience_hourglass: 5 }, minBuild: 630, desc: 'Thanks Opticon! 100 Diamonds + 5 Patience Hourglasses!' },
   // Owner 2026-12-03: same reward as TNXOPTICON, only for this player, single use.
   'GIFT100ZV':       { diamonds: 100, harborItems: { patience_hourglass: 5 }, minBuild: 630, maxUses: 1, targetUid: 'ZV3mgnULx2MMdcx0oBKkRjhJRX33', desc: '100 Diamonds + 5 Patience Hourglasses - thank you!' },
+  // 2nd Advent (owner 2026-12-06): once per player, active until end of 12.12 Estonian time (eve of the 3rd Advent).
+  'ADVENT2':         { harborItems: { patience_hourglass: 25 }, minBuild: 630, expires: '2026-12-12T21:59:59Z', desc: 'Happy 2nd Advent! 25 Patience Hourglasses!' },
 };
 
 // ── Angler's Canvas Bobber short share codes (2026-11-18) ────────────────────────────────
