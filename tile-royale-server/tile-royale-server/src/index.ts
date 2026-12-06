@@ -26,7 +26,7 @@ import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbSta
   ACI_MONTHLY_BEST_DAYS, ACI_MONTHLY_DIAMONDS, syncAciCooldownsForRange, getAciMonthlyStandings,
   isAciMonthFinalized, finalizeAciMonth, getAciMonthlyWinners, getAciMonthlyUnackedGrants, ackAciMonthlyGrant } from "./db";
 import * as firebaseAdmin from "firebase-admin";
-import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicEligible, paCcMythicMeanDays } from "./paMythic";
+import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicMeanDays, paCcMythicClaim, paCcMythicNormCfg, paCcMythicRoutePeriods, paCcMythicEligibleRoutes } from "./paMythic";
 import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPendingZone, paMythicPick, paMythicTarget } from "./paMythic";
 import { publishCanvasBobber, lookupCanvasBobber, canvasLookupAllowed } from "./paCanvasBobber";
 import { getAciRewardBracket } from "./aciRanking";
@@ -2639,7 +2639,15 @@ app.get('/pa/mythic/status', verifyPAToken, async (req, res) => {
 
 // Cthulhu Corruption: Corrupted Mythics (paMythic.ts). Same claim pattern as /pa/mythic/status:
 // a pending find is claimed by a catch in its zone (?zone=...&claim=1).
+// Release lock (audit 2026-12-06): off unless the server variable PA_CC_MYTHIC_ENABLED is "1". Off, the
+// route changes nothing and returns disabled:true. Items already found stay sellable via /pa/mythic/sell.
+// Progress (audit 2026-12-06): only up to the time of the latest cloud save, and a stretch counts only
+// where the route configuration confirmed at the previous evaluation AND the one in this save both
+// catch in the Patch zone. A row with no confirmed configuration keeps its progress and starts a new
+// count from the save time. The pending find is consumed and the item added in one transaction.
+function paCcMythicReleased(): boolean { return process.env.PA_CC_MYTHIC_ENABLED === '1'; }
 app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
+  if (!paCcMythicReleased()) return res.json({ ok:true, disabled:true, pending:false, pendingZone:null, discoveries:{}, available:{}, ranks:{}, event:null });
   const uid = res.locals.paUid as string;
   const lock = await getPool()?.connect();
   if (!lock) return res.status(503).json({ ok:false, error:'state_unavailable' });
@@ -2661,35 +2669,47 @@ app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
     const state: any = rows[0];
     const nowMs = Date.now();
     const lastEvalMs = new Date(state.last_eval_at).getTime();
+    const savedRaw = Number(save?._savedAt) || (saveRow?.updatedAt ? new Date(saveRow.updatedAt as any).getTime() : 0);
+    const saveAtMs = Math.min(nowMs, Number.isFinite(savedRaw) ? savedRaw : 0);
+    const cfgNow = paCcMythicRouteCfg(save);
+    let cfgPrev: any = null;
+    try { cfgPrev = state.route_cfg ? paCcMythicNormCfg(JSON.parse(state.route_cfg), save) : null; } catch { cfgPrev = null; }
+    const routeLog = Array.isArray(save?.corruption?.routeLog) ? save.corruption.routeLog : [];
     const signals = paMythicAncientSignalsMult(save);
     const meanDays = paCcMythicMeanDays(fortune);
-    const elig = paCcMythicEligible(save, lastEvalMs, nowMs);
-    let progress = Math.max(0, Number(state.hazard_progress) || 0) + elig.ms * Math.max(1, Math.min(1.2, signals)) / (meanDays * 86400000);
+    let progress = Math.max(0, Number(state.hazard_progress) || 0);
+    let evalAtMs = lastEvalMs;
+    let eligZone: string | null = null;
+    if (!cfgPrev && !routeLog.length) {
+      // Unknown earlier route: keep what was earned, count from the save time onwards.
+      if (saveAtMs > 0) evalAtMs = saveAtMs;
+    } else if (saveAtMs > lastEvalMs) {
+      // Each logged route change ends the old route at its own time (client corruption.routeLog).
+      const elig = paCcMythicEligibleRoutes(save, paCcMythicRoutePeriods(save, cfgPrev, lastEvalMs, saveAtMs));
+      progress += elig.ms * Math.max(1, Math.min(1.2, signals)) / (meanDays * 86400000);
+      eligZone = elig.zone;
+      evalAtMs = saveAtMs;
+    }
     let pending = !!state.pending || progress >= Number(state.hazard_target);
     let pendingZone: string | null = typeof state.pending_zone === 'string' ? state.pending_zone : null;
-    if (pending && !pendingZone) pendingZone = elig.zone;
+    if (pending && !pendingZone) pendingZone = eligZone;
     if (pending && !pendingZone) pending = false; // no zone yet: keep the progress, decide on the next eligible stretch
     await query(
-      `UPDATE pa_cc_mythic_state SET hazard_progress=$2, pending=$3, pending_zone=$4, last_eval_at=now(), updated_at=now() WHERE uid=$1`,
-      [uid, progress, pending, pendingZone]
+      `UPDATE pa_cc_mythic_state SET hazard_progress=$2, pending=$3, pending_zone=$4, last_eval_at=to_timestamp($5 / 1000.0),
+          route_cfg=$6, updated_at=now() WHERE uid=$1`,
+      [uid, progress, pending, pendingZone, Math.max(lastEvalMs, evalAtMs), JSON.stringify(cfgNow)]
     );
     let event: any = null;
     if (claim && pending && pendingZone === zone) {
-      const consumed = await query(
-        `UPDATE pa_cc_mythic_state SET pending=false, pending_zone=NULL, hazard_progress=0, hazard_target=$2, updated_at=now()
-          WHERE uid=$1 AND pending=true RETURNING uid`,
-        [uid, paMythicTarget()]
-      );
-      if (consumed?.length) {
-        const itemId = 'ccm_' + zone;
-        const itemRows = await query(
-          `INSERT INTO pa_mythic_items (uid,item_id,caught,available,first_caught_at)
-           VALUES ($1,$2,1,1,now())
-           ON CONFLICT (uid,item_id) DO UPDATE SET caught=pa_mythic_items.caught+1, available=pa_mythic_items.available+1, updated_at=now()
-           RETURNING caught, available`,
-          [uid, itemId]
-        );
-        const caught = Number(itemRows?.[0]?.caught) || 1;
+      const itemId = 'ccm_' + zone;
+      let caught = 0;
+      try {
+        caught = await paCcMythicClaim(lock, uid, zone, paMythicTarget());
+      } catch (e) {
+        console.error('[cc-mythic] claim failed, pending find kept:', (e as any)?.message);
+        return res.status(500).json({ ok:false, error:'claim_failed', pending:true, pendingZone });
+      }
+      if (caught > 0) {
         const globalRows = await query(`SELECT COUNT(*)::int AS n FROM pa_mythic_items WHERE item_id=$1`, [itemId]);
         event = { itemId, isFirst: caught === 1, zone, globalPlayerCount: Number(globalRows?.[0]?.n) || 0, yourCatchCount: caught };
         pending = false; pendingZone = null; progress = 0;
@@ -4720,6 +4740,8 @@ const PA_REDEEM_CODES: Record<string, {
   'GIFT100ZV':       { diamonds: 100, harborItems: { patience_hourglass: 5 }, minBuild: 630, maxUses: 1, targetUid: 'ZV3mgnULx2MMdcx0oBKkRjhJRX33', desc: '100 Diamonds + 5 Patience Hourglasses - thank you!' },
   // 2nd Advent (owner 2026-12-06): once per player, active until end of 12.12 Estonian time (eve of the 3rd Advent).
   'ADVENT2':         { harborItems: { patience_hourglass: 25 }, minBuild: 630, expires: '2026-12-12T21:59:59Z', desc: 'Happy 2nd Advent! 25 Patience Hourglasses!' },
+  // Riddle hunt 2 (owner 2026-12-06), same rules as GHOSTREEF: the first 10 players with at least 1 prestige get 10 Patience Hourglasses.
+  'KRAKENFROST':     { harborItems: { patience_hourglass: 10 }, maxUses: 10, minPrestige: 1, minBuild: 630, desc: 'Riddle Hunt solved! You are one of the first 10 - 10 Patience Hourglasses!' },
 };
 
 // ── Angler's Canvas Bobber short share codes (2026-11-18) ────────────────────────────────

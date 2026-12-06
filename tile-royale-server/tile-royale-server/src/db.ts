@@ -229,6 +229,9 @@ async function createTables(): Promise<void> {
       pending_zone TEXT,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    -- Route configuration confirmed at last_eval_at (audit 2026-12-06): eligible time counts only where
+    -- the previous and the current configuration both catch in the Patch zone. NULL = not known yet.
+    ALTER TABLE pa_cc_mythic_state ADD COLUMN IF NOT EXISTS route_cfg TEXT;
     CREATE TABLE IF NOT EXISTS pa_mythic_items (
       uid TEXT NOT NULL,
       item_id TEXT NOT NULL,

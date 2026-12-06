@@ -127,46 +127,204 @@ export const PA_CC_MYTHIC_CAVERNS = ['emerald_cavern', 'amber_cavern', 'amethyst
   'opal_cavern', 'obsidian_cavern', 'topaz_cavern', 'sapphire_cavern', 'blue_diamond_cavern'];
 export const PA_CC_MYTHIC_ABYSS = ['twilight_shelf', 'midnight_reach', 'sunless_grave', 'hadal_frontier', 'abyss_entrance',
   'sunken_outskirts', 'aqueduct_quarter', 'archive_of_tides', 'temple_of_the_deep', 'abyss_gateway'];
-// Submarine (abyss_unit) automation ids: the Abyss Patch region uses the Submarine pool (activeAbyssZones).
+// Automation ids by catch pool, same as the client AUTOMATION types (audit 2026-12-06): abyss_unit =
+// Submarine pool (Abyss Patch), fisherman = Fishermen pool incl. the cavern miners (Maelstrom Patch),
+// net / boat / fleet = Automation pool (Open Seas Patch). Unknown ids count for nothing.
 const PA_CC_SUBMARINES = new Set(['bathyal_drone', 'lure_probe', 'spectral_trawler', 'hadal_harvester', 'ancient_collector',
   'outskirts_scavenger', 'canal_dredger', 'tome_seeker', 'reliquary_hauler', 'rift_harvester']);
+const PA_CC_FISHERMEN = new Set(['local_fisher', 'skilled_fisher', 'veteran_fisher', 'ancient_fisherman', 'crystal_angler',
+  'emerald_fisherman', 'amethyst_fisherman', 'aquamarine_fisherman', 'obsidian_fisherman']);
+const PA_CC_OTHER_UNITS = new Set(['fishing_net', 'reinforced_net', 'river_net', 'row_boat', 'motor_boat', 'fishing_boat',
+  'small_fleet', 'large_fleet', 'deep_sea_fleet', 'ancient_boat']);
 export const PA_CC_MYTHIC_ZONES = [...PA_CC_MYTHIC_OPEN, ...PA_CC_MYTHIC_CAVERNS, ...PA_CC_MYTHIC_ABYSS];
 export const PA_CC_MYTHIC_ITEMS = PA_CC_MYTHIC_ZONES.map(z => 'ccm_' + z);
 export function paCcMythicMeanDays(fortune: number): number {
   const x = Math.max(0, Math.min(1, ((Number(fortune) || 0) - 180) / 140));
   return 30 * Math.pow(10 / 30, x);
 }
-// Eligible Patch time inside [fromMs, toMs) and the zone of the latest eligible stretch.
-export function paCcMythicEligible(save: any, fromMs: number, toMs: number): { ms: number; zone: string | null } {
-  const c = save?.corruption;
-  if (!c || !c.deciphered || !(toMs > fromMs)) return { ms: 0, zone: null };
-  const log: any[] = Array.isArray(c?.patches?.log) ? c.patches.log : [];
-  const follow = c?.patches?.follow || {};
+// The part of a save that decides where automation catches (client ccFindsAutoZones + ccRouteList).
+export interface PaCcRouteCfg {
+  other: boolean; fisher: boolean; sub: boolean;
+  auto: string[]; fisherOwn: string[]; abyssOwn: string[];
+  follow: { open: boolean; cavern: boolean; abyss: boolean };
+}
+export function paCcMythicRouteCfg(save: any): PaCcRouteCfg {
+  const c = save?.corruption || {};
   const owned: any[] = Array.isArray(save?.ownedAutomation) ? save.ownedAutomation : [];
-  const hasSub = owned.some(o => o && PA_CC_SUBMARINES.has(o.id));
-  const hasOther = owned.some(o => o && !PA_CC_SUBMARINES.has(o.id));
-  if (!hasSub && !hasOther) return { ms: 0, zone: null };
-  const abyssOwn: string[] = Array.isArray(save?.activeAbyssZones) ? save.activeAbyssZones : [];
-  const auto: string[] = Array.isArray(save?.activeAutomationZones) ? save.activeAutomationZones : [];
-  const fisherOwn: string[] = Array.isArray(save?.activeFishermanZones) ? save.activeFishermanZones : [];
-  const fisher = fisherOwn.length ? fisherOwn : auto;
-  let ms = 0, zone: string | null = null, zoneAt = -Infinity;
-  for (const region of ['open', 'cavern', 'abyss']) {
-    if (region === 'abyss' ? !hasSub : !hasOther) continue;
-    const own = region === 'cavern' ? fisher : region === 'abyss' ? abyssOwn : auto;
-    const list = log.filter(p => p && p.r === region && typeof p.z === 'string' && Number.isFinite(p.s) && Number.isFinite(p.e) && p.e > p.s);
-    const cuts = new Set<number>([fromMs, toMs]);
-    for (const p of list) { if (p.s > fromMs && p.s < toMs) cuts.add(p.s); if (p.e > fromMs && p.e < toMs) cuts.add(p.e); }
-    const pts = [...cuts].sort((a, b) => a - b);
-    for (let i = 0; i < pts.length - 1; i++) {
-      const mid = (pts[i] + pts[i + 1]) / 2;
-      let best: any = null;
-      for (const p of list) if (p.s <= mid && mid < p.e && (!best || p.s >= best.s)) best = p;
-      if (!best || !PA_CC_MYTHIC_ZONES.includes(best.z)) continue;
-      if (!follow[region] && !own.includes(best.z)) continue;
-      ms += pts[i + 1] - pts[i];
-      if (pts[i + 1] > zoneAt) { zoneAt = pts[i + 1]; zone = best.z; }
+  let other = false, fisher = false, sub = false;
+  for (const o of owned) {
+    if (!o || o.pendingSeaUnlock) continue;
+    if (PA_CC_SUBMARINES.has(o.id)) sub = true;
+    else if (PA_CC_FISHERMEN.has(o.id)) fisher = true;
+    else if (PA_CC_OTHER_UNITS.has(o.id)) other = true;
+  }
+  const abyssSet = new Set(PA_CC_MYTHIC_ABYSS);
+  const strs = (v: any) => (Array.isArray(v) ? v : []).filter((z: any) => typeof z === 'string');
+  const followUnlocked = (Number(c?.lv?.cartography) || 0) >= 1; // client ccFollowUnlocked()
+  const f = c?.patches?.follow || {};
+  return {
+    other, fisher, sub,
+    auto: strs(save?.activeAutomationZones).filter(z => !abyssSet.has(z)),
+    fisherOwn: strs(save?.activeFishermanZones).filter(z => !abyssSet.has(z)),
+    abyssOwn: strs(save?.activeAbyssZones).filter(z => abyssSet.has(z)),
+    follow: { open: followUnlocked && !!f.open, cavern: followUnlocked && !!f.cavern, abyss: followUnlocked && !!f.abyss },
+  };
+}
+const PA_CC_REGION_ZONES: Record<string, string[]> = { open: PA_CC_MYTHIC_OPEN, cavern: PA_CC_MYTHIC_CAVERNS, abyss: PA_CC_MYTHIC_ABYSS };
+// Client ccRouteList: with Follow on, the Patch zone joins the list (or replaces the last zone of its region).
+function paCcRoute(region: string, list: string[], patch: any, cfg: PaCcRouteCfg): string[] {
+  if (!(cfg.follow as any)[region] || !patch || !PA_CC_REGION_ZONES[region].includes(patch.z) || list.includes(patch.z)) return list;
+  if (list.length < 2) return list.concat([patch.z]);
+  const out = list.slice();
+  let idx = -1;
+  for (let i = out.length - 1; i >= 0; i--) if (PA_CC_REGION_ZONES[region].includes(out[i])) { idx = i; break; }
+  out[idx < 0 ? out.length - 1 : idx] = patch.z;
+  return out;
+}
+// Zones where automation really catches while these Patches are active (client ccFindsAutoZones).
+function paCcProducingZones(cfg: PaCcRouteCfg, at: Record<string, any>): Set<string> {
+  const out = new Set<string>();
+  const caverns = new Set(PA_CC_MYTHIC_CAVERNS);
+  const auto = paCcRoute('open', cfg.auto, at.open, cfg);
+  const fish = paCcRoute('cavern', cfg.fisherOwn.length ? cfg.fisherOwn : auto, at.cavern, cfg);
+  if (cfg.other) auto.filter(z => !caverns.has(z)).forEach(z => out.add(z));
+  if (cfg.fisher) fish.forEach(z => out.add(z));
+  if (cfg.sub) paCcRoute('abyss', cfg.abyssOwn, at.abyss, cfg).forEach(z => out.add(z));
+  return out;
+}
+// Eligible Patch time inside [fromMs, toMs) and the zone of the latest eligible stretch. With two route
+// configurations (the one confirmed at fromMs and the one at toMs) a stretch counts only when both
+// catch in the Patch zone, so a later zone choice is never applied backwards on its own.
+export function paCcMythicEligibleCfg(save: any, cfgs: PaCcRouteCfg[], fromMs: number, toMs: number): { ms: number; zone: string | null } {
+  const c = save?.corruption;
+  if (!c || !c.deciphered || !(toMs > fromMs) || !cfgs.length) return { ms: 0, zone: null };
+  const log: any[] = (Array.isArray(c?.patches?.log) ? c.patches.log : [])
+    .filter((p: any) => p && PA_CC_REGION_ZONES[p.r] && typeof p.z === 'string' && Number.isFinite(p.s) && Number.isFinite(p.e) && p.e > p.s);
+  const cuts = new Set<number>([fromMs, toMs]);
+  for (const p of log) { if (p.s > fromMs && p.s < toMs) cuts.add(p.s); if (p.e > fromMs && p.e < toMs) cuts.add(p.e); }
+  const pts = [...cuts].sort((a, b) => a - b);
+  let ms = 0, zone: string | null = null;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const mid = (pts[i] + pts[i + 1]) / 2;
+    const at: Record<string, any> = {};
+    for (const p of log) if (p.s <= mid && mid < p.e && (!at[p.r] || p.s >= at[p.r].s)) at[p.r] = p;
+    const sets = cfgs.map(cfg => paCcProducingZones(cfg, at));
+    let hit: any = null;
+    for (const region of ['open', 'cavern', 'abyss']) {
+      const p = at[region];
+      if (!p || !PA_CC_MYTHIC_ZONES.includes(p.z) || !sets.every(set => set.has(p.z))) continue;
+      if (!hit || p.s >= hit.s) hit = p;
     }
+    if (!hit) continue;
+    ms += pts[i + 1] - pts[i];
+    zone = hit.z;
   }
   return { ms, zone };
+}
+// Normalises a route configuration stored by the client route log (or in pa_cc_mythic_state.route_cfg).
+// Follow only counts while Corruption Cartography is at least level 1 in the current save.
+export function paCcMythicNormCfg(raw: any, save: any): PaCcRouteCfg | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const abyssSet = new Set(PA_CC_MYTHIC_ABYSS);
+  const strs = (v: any) => (Array.isArray(v) ? v : []).filter((z: any) => typeof z === 'string');
+  const fu = (Number(save?.corruption?.lv?.cartography) || 0) >= 1;
+  const f = raw.follow || {};
+  return {
+    other: !!raw.other, fisher: !!raw.fisher, sub: !!raw.sub,
+    auto: strs(raw.auto).filter(z => !abyssSet.has(z)),
+    fisherOwn: strs(raw.fisherOwn).filter(z => !abyssSet.has(z)),
+    abyssOwn: strs(raw.abyssOwn).filter(z => abyssSet.has(z)),
+    follow: { open: fu && !!f.open, cavern: fu && !!f.cavern, abyss: fu && !!f.abyss },
+  };
+}
+export interface PaCcRoutePeriod { from: number; to: number; cfgs: PaCcRouteCfg[] }
+// Splits [fromMs, toMs) at every logged route change (client corruption.routeLog, entries {t, cfg}).
+// A change ends the old route at its own time and the new route counts from there on; a change logged
+// exactly at the save time (t === toMs) leaves the whole stretch to the old route, and the new route
+// counts from the next evaluation on.
+// Start of the stretch: the logged row in force at fromMs. Without one: if the client dropped rows
+// newer than fromMs (routeLogCutAt > fromMs, the 200-row limit) the time up to the oldest kept row is
+// unknown and counts nothing; if it only dropped older rows, no change happened in between, so the route
+// stored at the previous evaluation (prevCfg) is exact; with no drops at all (log started later, e.g. an
+// app update) prevCfg and the oldest kept row must both catch in the Patch zone.
+// After the last change the route of the save itself must also catch there, unless the newest logged
+// row already is that route (covers an unlogged change in the last second and old clients without a log).
+function paCcSameCfg(a: PaCcRouteCfg | null, b: PaCcRouteCfg | null): boolean {
+  return !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+}
+export function paCcMythicRoutePeriods(save: any, prevCfg: PaCcRouteCfg | null, fromMs: number, toMs: number): PaCcRoutePeriod[] {
+  if (!(toMs > fromMs)) return [];
+  const raw: any[] = Array.isArray(save?.corruption?.routeLog) ? save.corruption.routeLog : [];
+  const known = raw
+    .filter(e => e && Number.isFinite(Number(e.t)))
+    .map(e => ({ t: Number(e.t), cfg: paCcMythicNormCfg(e.cfg, save) }))
+    .filter(e => e.cfg && e.t <= toMs)
+    .sort((a, b) => a.t - b.t) as { t: number; cfg: PaCcRouteCfg }[];
+  const cutAt = Number(save?.corruption?.routeLogCutAt) || 0;
+  const cfgNow = paCcMythicNormCfg(paCcMythicRouteCfg(save), save);
+  const out: PaCcRoutePeriod[] = [];
+  let cur: PaCcRouteCfg[] | null = null;
+  for (const e of known) if (e.t <= fromMs) cur = [e.cfg];
+  if (!cur && prevCfg) {
+    if (!known.length) cur = [prevCfg];
+    else if (cutAt > fromMs) cur = null;           // rows dropped inside the stretch: unknown
+    else if (cutAt > 0) cur = [prevCfg];            // only older rows dropped: no change since fromMs
+    else cur = [prevCfg, known[0].cfg];             // log started after fromMs
+  }
+  let at = fromMs;
+  for (const e of known) {
+    if (e.t <= fromMs || e.t >= toMs) continue;
+    if (cur) out.push({ from: at, to: e.t, cfgs: cur });
+    cur = [e.cfg]; at = e.t;
+  }
+  if (cur && toMs > at) {
+    const newest = known.length ? known[known.length - 1].cfg : null;
+    out.push({ from: at, to: toMs, cfgs: paCcSameCfg(newest, cfgNow) ? cur : cur.concat([cfgNow!]) });
+  }
+  return out;
+}
+// Eligible Patch time over route periods; the zone is the one of the latest eligible stretch.
+export function paCcMythicEligibleRoutes(save: any, periods: PaCcRoutePeriod[]): { ms: number; zone: string | null } {
+  let ms = 0, zone: string | null = null;
+  for (const p of periods) {
+    const r = paCcMythicEligibleCfg(save, p.cfgs, p.from, p.to);
+    ms += r.ms;
+    if (r.zone) zone = r.zone;
+  }
+  return { ms, zone };
+}
+// Single-save form (one route configuration for the whole stretch).
+export function paCcMythicEligible(save: any, fromMs: number, toMs: number): { ms: number; zone: string | null } {
+  return paCcMythicEligibleCfg(save, [paCcMythicRouteCfg(save)], fromMs, toMs);
+}
+
+// Consumes a pending Corrupted Mythic and adds the item in ONE transaction on the given client (which
+// must hold the player's advisory lock). Returns the new caught count, 0 when nothing was pending for
+// the zone. On a write error the transaction is rolled back, so the pending find stays, and it throws.
+export async function paCcMythicClaim(client: { query: (q: string, v?: any[]) => Promise<any> }, uid: string, zone: string, nextTarget: number): Promise<number> {
+  const itemId = 'ccm_' + zone;
+  try {
+    await client.query('BEGIN');
+    const consumed = await client.query(
+      `UPDATE pa_cc_mythic_state SET pending=false, pending_zone=NULL, hazard_progress=0, hazard_target=$2, updated_at=now()
+        WHERE uid=$1 AND pending=true AND pending_zone=$3 RETURNING uid`,
+      [uid, nextTarget, zone]
+    );
+    let caught = 0;
+    if (consumed?.rowCount) {
+      const itemRows = await client.query(
+        `INSERT INTO pa_mythic_items (uid,item_id,caught,available,first_caught_at)
+         VALUES ($1,$2,1,1,now())
+         ON CONFLICT (uid,item_id) DO UPDATE SET caught=pa_mythic_items.caught+1, available=pa_mythic_items.available+1, updated_at=now()
+         RETURNING caught, available`,
+        [uid, itemId]
+      );
+      caught = Number(itemRows?.rows?.[0]?.caught) || 1;
+    }
+    await client.query('COMMIT');
+    return caught;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  }
 }
