@@ -4396,6 +4396,17 @@ app.get('/admin/pa/save/:uid', requireAdmin, async (req, res) => {
   });
 });
 
+// GET /admin/pa/ei/save/:uid?eventId=...  — read-only summary of a player's Event Island cloud save
+app.get('/admin/pa/ei/save/:uid', requireAdmin, async (req, res) => {
+  const eventId = String(req.query.eventId || 'christmas_event_island');
+  const row = await loadEiSave(req.params.uid, eventId);
+  if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
+  const s = JSON.parse(row.saveJson);
+  res.json({ ok: true, eventId, revision: row.revision, updatedAt: row.updatedAt, bytes: row.saveJson.length,
+    savedAt: s._savedAt || null, startedAt: s._eiStartedAt || null, device: s._eiCloudDevice || null,
+    spiritEarned: s.stats?.lifeCoinsEarned ?? null, coins: s.coins ?? null, xmasLv: s.xmas?.lv ?? null });
+});
+
 // DELETE /admin/pa/ei/leaderboard/entries  { uids?: string[], displayNames?: string[] }  — remove specific players' scores
 app.delete('/admin/pa/ei/leaderboard/entries', requireAdmin, express.json(), async (req, res) => {
   const { uids, displayNames } = req.body;
