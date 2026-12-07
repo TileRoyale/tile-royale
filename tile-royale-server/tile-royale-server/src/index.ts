@@ -14,6 +14,7 @@ import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbSta
   getCELbGrant, createOrGetCELbGrant, ackCELbGrant, getCEUnackedGrants,
   getCEArchivedEventsInWindow,
   archiveCEEvent, getCEArchivedEvent, upsertCEArchivedEvent,
+  loadEiSave, saveEiSave,
   upsertEiLbScore, getEiLeaderboard, getEiLbScore, hasEiLbClaim, recordEiLbClaim, deleteEiLbEntries, deleteEiLbEntriesByName,
   popPACorrections, setPACorrections, peekPACorrections,
   getPool, getAciGoalComplete, setAciGoalComplete, getActiveAciCompetition, createAciCompetition,
@@ -30,7 +31,7 @@ import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicM
 import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPendingZone, paMythicPick, paMythicTarget } from "./paMythic";
 import { publishCanvasBobber, lookupCanvasBobber, canvasLookupAllowed } from "./paCanvasBobber";
 import { getAciRewardBracket } from "./aciRanking";
-import { eiLbPercentile, eiLbReward, eiCanSubmit, eiCanClaim } from "./eiRanking";
+import { eiLbPercentile, eiLbReward, eiCanSubmit, eiCanClaim, EI_EVENT_WINDOWS } from "./eiRanking";
 import { readFileSync } from "fs";
 import path from "path";
 // Environment/SignedDataVerifier are lazy-loaded (see _appleVerifierLib() near their first use,
@@ -4279,6 +4280,43 @@ app.post('/pa/aci/bottle/open', verifyPAToken, async (req, res) => {
   }
   if (result.status === 'error') return res.status(500).json({ ok: false, error: 'server_error' });
   return res.json({ ok: false, error: result.status });   // cap_reached | already_redeemed | not_owner
+});
+
+// ── Event Island cloud save ───────────────────────────────────────────────────
+// Owner 2026-12-07 (player report): island progress stayed on the device it was played on. The island
+// save is stored per event, apart from the main cloud save, with its own revision counter so two
+// devices never overwrite each other silently (409 -> the game asks the player which save to keep).
+// Accepted for known events only, up to 30 days after the end (the game settles end rewards then).
+const EI_SAVE_KEEP_MS = 30 * 24 * 3600 * 1000;
+function eiSaveEventOk(eventId: string, now: number): boolean {
+  const w = EI_EVENT_WINDOWS[eventId];
+  return !!w && !w.noRewards && now >= w.start - 60 * 60 * 1000 && now <= w.end + EI_SAVE_KEEP_MS;
+}
+
+app.get('/pa/ei/save/:eventId', verifyPAToken, async (req, res) => {
+  const uid = res.locals.paUid as string;
+  const eventId = String(req.params.eventId || '');
+  if (!eiSaveEventOk(eventId, Date.now())) return res.json({ ok: false, error: 'event_not_active' });
+  const row = await loadEiSave(uid, eventId);
+  if (!row) return res.json({ ok: true, save: null, revision: 0 });
+  res.json({ ok: true, save: JSON.parse(row.saveJson), revision: row.revision, updatedAt: row.updatedAt });
+});
+
+// POST /pa/ei/save  { eventId, save, baseRevision, force? }
+app.post('/pa/ei/save', verifyPAToken, async (req, res) => {
+  const uid = res.locals.paUid as string;
+  const { eventId, save, baseRevision, force } = req.body || {};
+  if (typeof eventId !== 'string' || !save || typeof save !== 'object' || save._eiEventId !== eventId)
+    return res.status(400).json({ ok: false, error: 'invalid_request' });
+  if (!eiSaveEventOk(eventId, Date.now())) return res.json({ ok: false, error: 'event_not_active' });
+  const json = JSON.stringify(save);
+  if (json.length > 4 * 1024 * 1024) return res.status(413).json({ ok: false, error: 'too_large' });
+  const base = (typeof baseRevision === 'number' && Number.isFinite(baseRevision) && baseRevision >= 0) ? Math.floor(baseRevision) : 0;
+  const r = await saveEiSave(uid, eventId, json, base, force === true);
+  if (r.ok === true) return res.json({ ok: true, revision: r.revision });
+  const fail = r as { ok: false; conflict: boolean; currentRevision?: number };
+  if (fail.conflict) return res.status(409).json({ ok: false, error: 'revision_conflict', currentRevision: fail.currentRevision });
+  res.status(500).json({ ok: false, error: 'server_error' });
 });
 
 // ── EI Catch-Rate Leaderboard ─────────────────────────────────────────────────

@@ -679,6 +679,16 @@ async function createTables(): Promise<void> {
       claimed_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
       PRIMARY KEY (uid, event_id)
     );
+    -- Event Island save per player and event (owner 2026-12-07: island progress did not follow the
+    -- player to another device). Kept apart from pa_save_data so it can never touch the main save.
+    CREATE TABLE IF NOT EXISTS pa_ei_saves (
+      uid        TEXT         NOT NULL,
+      event_id   TEXT         NOT NULL,
+      save_json  TEXT         NOT NULL,
+      revision   INT          NOT NULL DEFAULT 1,
+      updated_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
+      PRIMARY KEY (uid, event_id)
+    );
 
     -- ACI: global CE goal completion (set once when the ACI Community Event hits 100%)
     CREATE TABLE IF NOT EXISTS aci_goal (
@@ -2130,6 +2140,7 @@ export async function deletePAAccountData(uid: string): Promise<boolean> {
       'DELETE FROM aci_cast_counts WHERE uid = $1',
       'DELETE FROM aci_bottles WHERE uid = $1',
       'DELETE FROM ei_lb_claims WHERE uid = $1',
+      'DELETE FROM pa_ei_saves WHERE uid = $1',
       'DELETE FROM ei_leaderboard WHERE uid = $1',
       'DELETE FROM pa_community_lb_claims WHERE player_id = $1',
       'DELETE FROM pa_community_claims WHERE player_id = $1',
@@ -3757,6 +3768,44 @@ export async function recordEiLbClaim(uid: string, eventId: string, tokens: numb
 }
 
 // ─── Pool Export (for ACI transactions) ──────────────────────────────────────
+// ─── Event Island cloud save ─────────────────────────────────────────────────
+
+export async function loadEiSave(uid: string, eventId: string): Promise<{ saveJson: string; revision: number; updatedAt: string } | null> {
+  if (!pool) return null;
+  const r = await pool.query(
+    `SELECT save_json, revision, updated_at FROM pa_ei_saves WHERE uid=$1 AND event_id=$2`, [uid, eventId]);
+  const row = r.rows[0];
+  return row ? { saveJson: row.save_json, revision: row.revision, updatedAt: row.updated_at } : null;
+}
+
+/** Writes only when baseRevision matches the stored revision (or there is no row yet and
+ *  baseRevision is 0). force skips the check: the player chose this device's island save. */
+export async function saveEiSave(uid: string, eventId: string, saveJson: string, baseRevision: number, force: boolean):
+  Promise<{ ok: true; revision: number } | { ok: false; conflict: boolean; currentRevision?: number }> {
+  if (!pool) return { ok: false, conflict: false };
+  if (force) {
+    const r = await pool.query(
+      `INSERT INTO pa_ei_saves (uid, event_id, save_json, revision, updated_at) VALUES ($1,$2,$3,1,now())
+       ON CONFLICT (uid, event_id) DO UPDATE SET save_json=EXCLUDED.save_json,
+         revision=pa_ei_saves.revision+1, updated_at=now()
+       RETURNING revision`, [uid, eventId, saveJson]);
+    return { ok: true, revision: r.rows[0].revision };
+  }
+  if (baseRevision === 0) {
+    const r = await pool.query(
+      `INSERT INTO pa_ei_saves (uid, event_id, save_json, revision, updated_at) VALUES ($1,$2,$3,1,now())
+       ON CONFLICT (uid, event_id) DO NOTHING RETURNING revision`, [uid, eventId, saveJson]);
+    if (r.rows[0]) return { ok: true, revision: r.rows[0].revision };
+  } else {
+    const r = await pool.query(
+      `UPDATE pa_ei_saves SET save_json=$3, revision=revision+1, updated_at=now()
+       WHERE uid=$1 AND event_id=$2 AND revision=$4 RETURNING revision`, [uid, eventId, saveJson, baseRevision]);
+    if (r.rows[0]) return { ok: true, revision: r.rows[0].revision };
+  }
+  const cur = await pool.query(`SELECT revision FROM pa_ei_saves WHERE uid=$1 AND event_id=$2`, [uid, eventId]);
+  return { ok: false, conflict: true, currentRevision: cur.rows[0]?.revision ?? 0 };
+}
+
 export function getPool(): Pool | null { return pool; }
 
 // ─── ACI ──────────────────────────────────────────────────────────────────────
