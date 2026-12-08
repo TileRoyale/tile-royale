@@ -406,6 +406,14 @@ export async function createAnalyticsTables(): Promise<void> {
     for (const [t, c] of bigCols) {
       if (need.has(t + '.' + c)) await query(`ALTER TABLE ${t} ALTER COLUMN ${c} TYPE DOUBLE PRECISION USING ${c}::double precision`);
     }
+    // Anonymous 'web' rows come only from localhost development and test runs (the game has no web
+    // release; no signed-in player has ever sent platform 'web'). Owner 2026-12-08: they showed up as
+    // ~180 "Abyss Entrance players". Removed here; new ones are ignored in handleAnalyticsProgress.
+    const junk = `SELECT player_id FROM pa_player_progress WHERE player_id LIKE 'anon_%' AND platform = 'web'`;
+    await query(`DELETE FROM pa_player_milestones WHERE player_id IN (${junk})`);
+    await query(`DELETE FROM pa_player_daily_progress WHERE player_id IN (${junk})`);
+    await query(`DELETE FROM pa_player_active_hours WHERE player_id IN (${junk})`);
+    await query(`DELETE FROM pa_player_progress WHERE player_id LIKE 'anon_%' AND platform = 'web'`);
     console.log('[PA Analytics] Tables ready');
   } catch(err: any) {
     console.error('[PA Analytics] Table creation failed:', err?.message);
@@ -750,6 +758,8 @@ export async function handleAnalyticsProgress(req: Request, res: Response): Prom
     if (!payload || typeof payload !== 'object') { res.status(400).json({ ok: false, error: 'missing_payload' }); return; }
 
     const data = sanitize(payload);
+    // Localhost / test browser without sign-in: not a player (see createAnalyticsTables).
+    if (playerId.startsWith('anon_') && data.platform === 'web') { res.json({ ok: true, ignored: true }); return; }
     await upsertProgress(playerId, data);
     // A device that played before signing in sends its anonymous id once (owner 2026-12-08: players
     // were counted twice). Its milestones and activity move to the account; the anon rows go.
