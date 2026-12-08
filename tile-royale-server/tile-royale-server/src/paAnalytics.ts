@@ -3,7 +3,7 @@
 // Never exposed to players. All routes require PA_ADMIN_SECRET.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { query, getDbStatus } from './db';
+import { query, getDbStatus, getPool } from './db';
 import * as firebaseAdmin from 'firebase-admin';
 import { Request, Response } from 'express';
 import crypto from 'crypto';
@@ -390,6 +390,22 @@ export async function createAnalyticsTables(): Promise<void> {
       );
       CREATE INDEX IF NOT EXISTS idx_pa_pah_hour ON pa_player_active_hours(active_hour);
     `);
+    // Late-game values (owner 2026-12-08): coins/income reach 1e20+, far past BIGINT and the old 1e15
+    // clamp. Converted once to DOUBLE PRECISION; skipped when the column already has that type.
+    const bigCols: Array<[string, string]> = [
+      ['pa_player_progress', 'current_coins'], ['pa_player_progress', 'lifetime_coins_earned'],
+      ['pa_player_progress', 'lifetime_coins_spent'], ['pa_player_progress', 'highest_coin_balance'],
+      ['pa_player_progress', 'estimated_hourly_income'], ['pa_player_progress', 'most_valuable_catch'],
+      ['pa_player_progress', 'current_black_pearls'], ['pa_player_progress', 'lifetime_black_pearls_earned'],
+      ['pa_player_progress', 'black_pearls_spent'], ['pa_player_progress', 'current_diamonds'],
+      ['pa_player_progress', 'highest_diamonds_held'], ['pa_player_daily_progress', 'estimated_hourly_income'],
+    ];
+    const typed = await query(`SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_name IN ('pa_player_progress','pa_player_daily_progress') AND data_type <> 'double precision'`) || [];
+    const need = new Set(typed.map((r: any) => r.table_name + '.' + r.column_name));
+    for (const [t, c] of bigCols) {
+      if (need.has(t + '.' + c)) await query(`ALTER TABLE ${t} ALTER COLUMN ${c} TYPE DOUBLE PRECISION USING ${c}::double precision`);
+    }
     console.log('[PA Analytics] Tables ready');
   } catch(err: any) {
     console.error('[PA Analytics] Table creation failed:', err?.message);
@@ -452,17 +468,17 @@ function sanitize(p: any) {
     mastery_max_points:           clamp(p.masteryMaxPoints,        0, 999999, 0),
     mastery_percent:              pct(p.masteryPercent),
     prestige_count:               clamp(p.prestigeCount,           0, 9999,  0),
-    current_black_pearls:         clamp(p.currentBlackPearls,      0, 1e9,   0),
-    lifetime_black_pearls_earned: clamp(p.lifetimeBlackPearlsEarned, 0, 1e9, 0),
-    black_pearls_spent:           clamp(p.blackPearlsSpent,        0, 1e9,   0),
-    current_diamonds:             clamp(p.currentDiamonds,         0, 1e9,   0),
-    highest_diamonds_held:        clamp(p.highestDiamondsHeld,     0, 1e9,   0),
-    current_coins:                clamp(p.currentCoins,            0, 1e15,  0),
-    lifetime_coins_earned:        clamp(p.lifetimeCoinsEarned,     0, 1e18,  0),
-    lifetime_coins_spent:         clamp(p.lifetimeCoinsSpent,      0, 1e18,  0),
-    highest_coin_balance:         clamp(p.highestCoinBalance,      0, 1e15,  0),
-    estimated_hourly_income:      clamp(p.estimatedHourlyIncome,   0, 1e15,  0),
-    current_fish_rate:            clamp(p.currentFishRate,         0, 1e6,   0),
+    current_black_pearls:         clamp(p.currentBlackPearls, 0, 1e300, 0),
+    lifetime_black_pearls_earned: clamp(p.lifetimeBlackPearlsEarned, 0, 1e300, 0),
+    black_pearls_spent:           clamp(p.blackPearlsSpent, 0, 1e300, 0),
+    current_diamonds:             clamp(p.currentDiamonds, 0, 1e300, 0),
+    highest_diamonds_held:        clamp(p.highestDiamondsHeld, 0, 1e300, 0),
+    current_coins:                clamp(p.currentCoins, 0, 1e300, 0),
+    lifetime_coins_earned:        clamp(p.lifetimeCoinsEarned, 0, 1e300, 0),
+    lifetime_coins_spent:         clamp(p.lifetimeCoinsSpent, 0, 1e300, 0),
+    highest_coin_balance:         clamp(p.highestCoinBalance, 0, 1e300, 0),
+    estimated_hourly_income:      clamp(p.estimatedHourlyIncome, 0, 1e300, 0),
+    current_fish_rate:            clamp(p.currentFishRate, 0, 1e30, 0),
     current_rod:                  str(p.currentRod, 32),
     current_rod_tier:             clamp(p.currentRodTier,          0, 99,    0),
     highest_rod:                  str(p.highestRod, 32),
@@ -481,7 +497,7 @@ function sanitize(p: any) {
     trophy_fish_caught:           clamp(p.trophyFishCaught,        0, 999999, 0),
     largest_fish_weight_grams:    clamp(p.largestFishWeightGrams,  0, 1e12,  0),
     largest_fish_name:            str(p.largestFishName, 64),
-    most_valuable_catch:          clamp(p.mostValuableCatch,       0, 1e15,  0),
+    most_valuable_catch:          clamp(p.mostValuableCatch, 0, 1e300, 0),
     most_valuable_catch_name:     str(p.mostValuableCatchName, 64),
     offline_hours_claimed_total:  clamp(p.offlineHoursClaimedTotal, 0, 999999, 0),
     seagulls_clicked:             clamp(p.seagullsClicked,         0, 999999, 0),
@@ -509,6 +525,9 @@ const MILESTONE_KEYS = new Set([
   // Early-session funnel (2026-11-04): tutorial steps, first automation, play-time checkpoints.
   'tutorial_started','tutorial_seagull_claimed','tutorial_completed','first_net_purchased',
   'playtime_2m','playtime_5m','playtime_10m','playtime_20m','playtime_30m',
+  // Late-game zones (2026-12-08). abyss_unlocked = first Abyss Descent zone (Twilight Shelf).
+  'trench_unlocked','maelstrom_unlocked','cavern_unlocked','abyss_entrance_unlocked',
+  'sunken_outskirts_unlocked','abyss_gateway_unlocked','ancient_city_unlocked',
 ]);
 
 // ─── DB Upsert: Player Progress ───────────────────────────────────────────────
@@ -683,6 +702,35 @@ async function upsertDailyProgress(playerId: string, d: any): Promise<void> {
   ]);
 }
 
+async function mergeAnonAnalytics(anonId: string, uid: string): Promise<boolean> {
+  // One dedicated connection, so BEGIN/COMMIT really wrap these statements.
+  const client = await getPool()?.connect();
+  if (!client) return false;
+  try {
+    await client.query('BEGIN');
+    await client.query(`INSERT INTO pa_player_milestones (player_id, milestone_key, reached_at, play_time_seconds_at_reach, app_version_at_reach, snapshot_data)
+      SELECT $2, milestone_key, reached_at, play_time_seconds_at_reach, app_version_at_reach, snapshot_data
+      FROM pa_player_milestones WHERE player_id=$1 ON CONFLICT (player_id, milestone_key) DO NOTHING`, [anonId, uid]);
+    await client.query(`INSERT INTO pa_player_active_hours (player_id, active_hour)
+      SELECT $2, active_hour FROM pa_player_active_hours WHERE player_id=$1 ON CONFLICT DO NOTHING`, [anonId, uid]);
+    await client.query(`UPDATE pa_player_progress p SET created_at = LEAST(p.created_at, a.created_at),
+      first_install_version = COALESCE(a.first_install_version, p.first_install_version)
+      FROM pa_player_progress a WHERE p.player_id=$2 AND a.player_id=$1`, [anonId, uid]);
+    await client.query('DELETE FROM pa_player_milestones WHERE player_id=$1', [anonId]);
+    await client.query('DELETE FROM pa_player_daily_progress WHERE player_id=$1', [anonId]);
+    await client.query('DELETE FROM pa_player_active_hours WHERE player_id=$1', [anonId]);
+    await client.query('DELETE FROM pa_player_progress WHERE player_id=$1', [anonId]);
+    await client.query('COMMIT');
+    return true;
+  } catch (e: any) {
+    try { await client.query('ROLLBACK'); } catch {}
+    console.warn('[PA Analytics] anon merge failed:', e?.message);
+    return false;
+  } finally {
+    client.release();
+  }
+}
+
 // ─── Player Analytics Route Handler ───────────────────────────────────────────
 export async function handleAnalyticsProgress(req: Request, res: Response): Promise<void> {
   try {
@@ -703,6 +751,13 @@ export async function handleAnalyticsProgress(req: Request, res: Response): Prom
 
     const data = sanitize(payload);
     await upsertProgress(playerId, data);
+    // A device that played before signing in sends its anonymous id once (owner 2026-12-08: players
+    // were counted twice). Its milestones and activity move to the account; the anon rows go.
+    let merged = false;
+    const mergeId = raw.mergeAnonUid;
+    if (!playerId.startsWith('anon_') && typeof mergeId === 'string' && _UUID_RE.test(mergeId)) {
+      merged = await mergeAnonAnalytics('anon_' + mergeId, playerId);
+    }
     await upsertDailyProgress(playerId, data);
     await query(`INSERT INTO pa_player_active_hours (player_id, active_hour)
       VALUES ($1, date_trunc('hour', now())) ON CONFLICT DO NOTHING`, [playerId]);
@@ -722,7 +777,7 @@ export async function handleAnalyticsProgress(req: Request, res: Response): Prom
       ? await insertMilestones(playerId, validMilestones)
       : [];
 
-    res.json({ ok: true, updated: true, milestonesCreated });
+    res.json({ ok: true, updated: true, milestonesCreated, ...(merged ? { merged: true } : {}) });
   } catch(err: any) {
     console.warn('[PA Analytics] progress error:', err?.message);
     res.json({ ok: false, error: 'server_error' });
@@ -756,7 +811,7 @@ export async function handleAdminSummary(_req: Request, res: Response): Promise<
         MAX(current_fish_rate)                               AS highest_fish_rate,
         (SELECT app_version FROM pa_player_progress WHERE build_number ~ '^[0-9]+$' ORDER BY build_number::integer DESC LIMIT 1) AS latest_version,
         COUNT(*) FILTER (WHERE prestige_count > 0)           AS prestige_players,
-        COUNT(*) FILTER (WHERE highest_zone = 'ocean' OR highest_zone LIKE '%_cavern') AS ocean_plus_players,
+        COUNT(*) FILTER (WHERE highest_zone IS NOT NULL AND highest_zone NOT IN ('pond','river','lake','bay','sea')) AS ocean_plus_players,
         COUNT(*) FILTER (WHERE automation_fishdex_percent >= 100) AS auto_dex_complete,
         COUNT(*) FILTER (WHERE manual_fishdex_percent >= 100)    AS manual_dex_complete
       FROM pa_player_progress
@@ -903,7 +958,9 @@ export async function handleAdminFunnel(_req: Request, res: Response): Promise<v
     'playtime_5m','playtime_10m','playtime_20m','playtime_30m',
     'river_unlocked','lake_unlocked','bay_unlocked','sea_unlocked','ocean_unlocked',
     'first_prestige','automation_fishdex_50','overall_fishdex_50','manual_fishdex_100',
-    'overall_fishdex_100','abyss_unlocked',
+    'trench_unlocked','maelstrom_unlocked','cavern_unlocked','abyss_unlocked','abyss_entrance_unlocked',
+    'ancient_city_unlocked','sunken_outskirts_unlocked','abyss_gateway_unlocked',
+    'overall_fishdex_100',
   ];
 
   const rows = await query(`
@@ -947,10 +1004,13 @@ export async function handleAdminZones(_req: Request, res: Response): Promise<vo
     FROM pa_player_progress
     WHERE highest_zone IS NOT NULL
     GROUP BY highest_zone
-    ORDER BY ARRAY_POSITION(ARRAY['pond','river','lake','bay','sea','ocean',
+    ORDER BY ARRAY_POSITION(ARRAY['pond','river','lake','bay','sea','ocean','trench','maelstrom',
       'emerald_cavern','amber_cavern','amethyst_cavern','ruby_cavern',
       'aquamarine_cavern','opal_cavern','obsidian_cavern','topaz_cavern',
-      'sapphire_cavern','blue_diamond_cavern'], highest_zone) DESC NULLS LAST
+      'sapphire_cavern','blue_diamond_cavern',
+      'twilight_shelf','midnight_reach','sunless_grave','hadal_frontier','abyss_entrance',
+      'sunken_outskirts','aqueduct_quarter','archive_of_tides','temple_of_the_deep','abyss_gateway',
+      'lost_civilization'], highest_zone) DESC NULLS LAST
   `) || [];
   res.json(rows);
 }
@@ -987,7 +1047,7 @@ export async function handleAdminCohorts(_req: Request, res: Response): Promise<
       COUNT(*) FILTER (WHERE last_seen >= created_at + INTERVAL '30 days')             AS active_day30,
       PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY game_completion_percent)             AS median_completion,
       COUNT(*) FILTER (WHERE prestige_count > 0) * 100.0 / NULLIF(COUNT(*),0)         AS prestige_rate,
-      COUNT(*) FILTER (WHERE highest_zone = 'ocean' OR highest_zone LIKE '%_cavern') * 100.0 / NULLIF(COUNT(*),0) AS ocean_rate
+      COUNT(*) FILTER (WHERE highest_zone IS NOT NULL AND highest_zone NOT IN ('pond','river','lake','bay','sea')) * 100.0 / NULLIF(COUNT(*),0) AS ocean_rate
     FROM pa_player_progress
     GROUP BY DATE_TRUNC('week', created_at)
     ORDER BY cohort_week DESC
@@ -1682,7 +1742,7 @@ const H = (s) => String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replac
 const n1 = (v) => isNaN(v)||v===null?'—':Number(v).toFixed(1);
 const fmtSecs = (s) => { s=Number(s)||0; if(!s) return '—'; const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60); return d>0?\`\${d}d \${h}h\`:h>0?\`\${h}h \${m}m\`:\`\${m}m\`; };
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString() : '—';
-const fmtNum = (n) => n===null||n===undefined?'—':Number(n).toLocaleString();
+const fmtNum = (n) => n===null||n===undefined?'—':(Math.abs(Number(n))>=1e15?Number(n).toExponential(2):Number(n).toLocaleString());
 const zoneClass = (z) => z?'zone-'+z:'';
 
 async function apiGet(path) {
