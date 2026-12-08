@@ -2102,8 +2102,8 @@ export async function loadPASaveHistory(uid: string): Promise<Array<{ saveJson: 
   return (rows || []).map((r: any) => ({ saveJson: r.save_json, savedAt: r.saved_at }));
 }
 
-export async function loadPASave(uid: string): Promise<{ saveJson: string; updatedAt: string; revision: number } | null> {
-  const rows = await query(
+export async function loadPASave(uid: string, queryRows = query): Promise<{ saveJson: string; updatedAt: string; revision: number } | null> {
+  const rows = await queryRows(
     `SELECT save_json, updated_at, revision FROM pa_save_data WHERE uid = $1`,
     [uid]
   );

@@ -27,7 +27,7 @@ import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbSta
   ACI_MONTHLY_BEST_DAYS, ACI_MONTHLY_DIAMONDS, syncAciCooldownsForRange, getAciMonthlyStandings,
   isAciMonthFinalized, finalizeAciMonth, getAciMonthlyWinners, getAciMonthlyUnackedGrants, ackAciMonthlyGrant } from "./db";
 import * as firebaseAdmin from "firebase-admin";
-import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicMeanDays, paCcMythicClaim, paCcMythicNormCfg, paCcMythicRoutePeriods, paCcMythicEligibleRoutes } from "./paMythic";
+import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicMeanMs, paCcMythicClaim, paCcMythicNormCfg, paCcMythicRoutePeriods, paCcMythicEligibleRoutes } from "./paMythic";
 import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPendingZone, paMythicPick, paMythicTarget } from "./paMythic";
 import { publishCanvasBobber, lookupCanvasBobber, canvasLookupAllowed } from "./paCanvasBobber";
 import { getAciRewardBracket } from "./aciRanking";
@@ -2650,22 +2650,32 @@ function paCcMythicReleased(): boolean { return process.env.PA_CC_MYTHIC_ENABLED
 app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
   if (!paCcMythicReleased()) return res.json({ ok:true, disabled:true, pending:false, pendingZone:null, discoveries:{}, available:{}, ranks:{}, event:null });
   const uid = res.locals.paUid as string;
-  const lock = await getPool()?.connect();
-  if (!lock) return res.status(503).json({ ok:false, error:'state_unavailable' });
-  await lock.query(`SELECT pg_advisory_lock(hashtext($1))`, ['pa-cc-mythic:' + uid]);
+  const pool = getPool();
+  if (!pool) return res.status(503).json({ ok:false, error:'state_unavailable' });
+  const client = await pool.connect().catch((error) => {
+    console.error('[cc-mythic] connection failed:', error?.message);
+    return null;
+  });
+  if (!client) return res.status(503).json({ ok:false, error:'state_unavailable' });
+  const lockKey = ['pa-cc-mythic:' + uid];
+  let locked = false;
+  // Every read and write uses this connection while the session lock is held.
+  const queryRows = async (sql: string, params?: any[]) => (await client.query(sql, params)).rows;
   try {
+    await client.query('SELECT pg_advisory_lock(hashtext($1))', lockKey);
+    locked = true;
     const zone = typeof req.query.zone === 'string' ? req.query.zone : '';
     const claim = req.query.claim === '1' && PA_CC_MYTHIC_ZONES.includes(zone);
-    const saveRow = await loadPASave(uid);
+    const saveRow = await loadPASave(uid, queryRows);
     let save: any = {};
     try { save = saveRow ? JSON.parse(saveRow.saveJson) : {}; } catch { save = {}; }
-    const fortuneRows = await query(`SELECT fortune_high_water FROM pa_mythic_state WHERE uid=$1`, [uid]);
+    const fortuneRows = await queryRows(`SELECT fortune_high_water FROM pa_mythic_state WHERE uid=$1`, [uid]);
     const fortune = Math.max(paFortuneRaw(save), Math.max(0, Number(fortuneRows?.[0]?.fortune_high_water) || 0));
-    await query(
+    await queryRows(
       `INSERT INTO pa_cc_mythic_state (uid, hazard_target) VALUES ($1, $2) ON CONFLICT (uid) DO NOTHING`,
       [uid, paMythicTarget()]
     );
-    const rows = await query(`SELECT * FROM pa_cc_mythic_state WHERE uid=$1`, [uid]);
+    const rows = await queryRows(`SELECT * FROM pa_cc_mythic_state WHERE uid=$1`, [uid]);
     if (!rows?.length) return res.status(503).json({ ok:false, error:'state_unavailable' });
     const state: any = rows[0];
     const nowMs = Date.now();
@@ -2677,7 +2687,7 @@ app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
     try { cfgPrev = state.route_cfg ? paCcMythicNormCfg(JSON.parse(state.route_cfg), save) : null; } catch { cfgPrev = null; }
     const routeLog = Array.isArray(save?.corruption?.routeLog) ? save.corruption.routeLog : [];
     const signals = paMythicAncientSignalsMult(save);
-    const meanDays = paCcMythicMeanDays(fortune);
+    const meanMs = paCcMythicMeanMs(save, fortune);
     let progress = Math.max(0, Number(state.hazard_progress) || 0);
     let evalAtMs = lastEvalMs;
     let eligZone: string | null = null;
@@ -2687,7 +2697,7 @@ app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
     } else if (saveAtMs > lastEvalMs) {
       // Each logged route change ends the old route at its own time (client corruption.routeLog).
       const elig = paCcMythicEligibleRoutes(save, paCcMythicRoutePeriods(save, cfgPrev, lastEvalMs, saveAtMs));
-      progress += elig.ms * Math.max(1, Math.min(1.2, signals)) / (meanDays * 86400000);
+      progress += elig.ms * Math.max(1, Math.min(1.2, signals)) / meanMs;
       eligZone = elig.zone;
       evalAtMs = saveAtMs;
     }
@@ -2695,7 +2705,7 @@ app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
     let pendingZone: string | null = typeof state.pending_zone === 'string' ? state.pending_zone : null;
     if (pending && !pendingZone) pendingZone = eligZone;
     if (pending && !pendingZone) pending = false; // no zone yet: keep the progress, decide on the next eligible stretch
-    await query(
+    await queryRows(
       `UPDATE pa_cc_mythic_state SET hazard_progress=$2, pending=$3, pending_zone=$4, last_eval_at=to_timestamp($5 / 1000.0),
           route_cfg=$6, updated_at=now() WHERE uid=$1`,
       [uid, progress, pending, pendingZone, Math.max(lastEvalMs, evalAtMs), JSON.stringify(cfgNow)]
@@ -2705,28 +2715,41 @@ app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
       const itemId = 'ccm_' + zone;
       let caught = 0;
       try {
-        caught = await paCcMythicClaim(lock, uid, zone, paMythicTarget());
+        caught = await paCcMythicClaim(client, uid, zone, paMythicTarget());
       } catch (e) {
         console.error('[cc-mythic] claim failed, pending find kept:', (e as any)?.message);
         return res.status(500).json({ ok:false, error:'claim_failed', pending:true, pendingZone });
       }
       if (caught > 0) {
-        const globalRows = await query(`SELECT COUNT(*)::int AS n FROM pa_mythic_items WHERE item_id=$1`, [itemId]);
+        const globalRows = await queryRows(`SELECT COUNT(*)::int AS n FROM pa_mythic_items WHERE item_id=$1`, [itemId]);
         event = { itemId, isFirst: caught === 1, zone, globalPlayerCount: Number(globalRows?.[0]?.n) || 0, yourCatchCount: caught };
         pending = false; pendingZone = null; progress = 0;
       }
     }
-    const itemRows = await query(`SELECT item_id, caught, available FROM pa_mythic_items WHERE uid=$1 AND item_id = ANY($2)`, [uid, PA_CC_MYTHIC_ITEMS]);
+    const itemRows = await queryRows(`SELECT item_id, caught, available FROM pa_mythic_items WHERE uid=$1 AND item_id = ANY($2)`, [uid, PA_CC_MYTHIC_ITEMS]);
     const discoveries: Record<string, number> = {}, available: Record<string, number> = {};
     for (const r of itemRows || []) { discoveries[String(r.item_id)] = Number(r.caught) || 0; available[String(r.item_id)] = Number(r.available) || 0; }
-    const allRanks = await paMythicRanks(uid);
+    const allRanks = await paMythicRanks(uid, queryRows);
     const ranks: Record<string, { rank: number; total: number }> = {};
     for (const id of PA_CC_MYTHIC_ITEMS) if (allRanks[id]) ranks[id] = allRanks[id];
     if (event && ranks[event.itemId]) { event.rank = ranks[event.itemId].rank; event.rankTotal = ranks[event.itemId].total; }
-    res.json({ ok:true, fortuneLevel:fortune, meanDays: meanDays / Math.max(1, Math.min(1.2, signals)), pending, pendingZone, discoveries, available, ranks, event });
+    res.json({ ok:true, fortuneLevel:fortune, meanDays: meanMs / 86400000 / Math.max(1, Math.min(1.2, signals)), pending, pendingZone, discoveries, available, ranks, event });
+  } catch (error) {
+    console.error('[cc-mythic] status failed:', (error as Error)?.message);
+    return res.status(503).json({ ok:false, error:'state_unavailable' });
   } finally {
-    await lock.query(`SELECT pg_advisory_unlock(hashtext($1))`, ['pa-cc-mythic:' + uid]).catch(() => {});
-    lock.release();
+    let unlocked = false;
+    try {
+      if (locked) {
+        const result = await client.query('SELECT pg_advisory_unlock(hashtext($1)) AS unlocked', lockKey);
+        unlocked = result.rows[0]?.unlocked === true;
+      }
+    } catch (error) {
+      console.error('[cc-mythic] unlock failed:', (error as Error)?.message);
+    } finally {
+      // Drop the session if the lock state is uncertain.
+      client.release(!unlocked);
+    }
   }
 });
 
@@ -2735,8 +2758,8 @@ app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
 // and is otherwise unused by the normal claim flow, which already computes this inline above.
 // { itemId: { rank, total } } for every item this player has found. rank = 1 + the number of
 // players whose first catch of the item came earlier (ties broken by uid so places are stable).
-async function paMythicRanks(uid: string): Promise<Record<string, { rank: number; total: number }>> {
-  const rows = await query(
+async function paMythicRanks(uid: string, queryRows = query): Promise<Record<string, { rank: number; total: number }>> {
+  const rows = await queryRows(
     `SELECT m.item_id,
             (SELECT COUNT(*)::int FROM pa_mythic_items o
               WHERE o.item_id = m.item_id

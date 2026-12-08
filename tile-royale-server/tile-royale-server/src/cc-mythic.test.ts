@@ -1,6 +1,6 @@
 // Corrupted Mythic server rules (audit 2026-12-06). Run: npx ts-node src/cc-mythic.test.ts
 import assert from 'assert';
-import { paCcMythicEligible, paCcMythicEligibleCfg, paCcMythicRouteCfg, paCcMythicClaim, paCcMythicRoutePeriods, paCcMythicEligibleRoutes } from './paMythic';
+import { paCcFindMeanHours, paCcMythicMeanMs, paCcMythicMeanDays, paCcMythicEligible, paCcMythicEligibleCfg, paCcMythicRouteCfg, paCcMythicClaim, paCcMythicRoutePeriods, paCcMythicEligibleRoutes } from './paMythic';
 
 const H = 3600000;
 const t0 = Date.UTC(2026, 11, 6, 0);
@@ -185,5 +185,15 @@ function save(o: any = {}) {
   const wrongZone = fakeDb(false);
   assert.strictEqual(await paCcMythicClaim(wrongZone, 'u', 'river', 1), 0);
   assert.strictEqual(wrongZone.db.pending, true);
-  console.log('cc-mythic server rules: ok');
+  // Find time (owner 2026-12-08, same as client ccFindMeanHoursFor): 24 h at 100T catch/s and Fortune 324.
+{
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, a + ' != ' + b);
+  near(paCcFindMeanHours(100e12, 324), 24);
+  near(paCcFindMeanHours(25e12, 324), 48);
+  near(paCcFindMeanHours(100e12, 184), 72);
+  near(paCcFindMeanHours(1e30, 600), 1);
+  near(paCcMythicMeanMs({ corruption: { rate: 100e12 } }, 324), 24 * H);
+  near(paCcMythicMeanMs({}, 320), paCcMythicMeanDays(320) * 86400000); // older save without catch/s
+}
+console.log('cc-mythic server rules: ok');
 })().catch(e => { console.error(e); process.exit(1); });

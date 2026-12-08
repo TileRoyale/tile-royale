@@ -147,6 +147,21 @@ export function paCcMythicMeanDays(fortune: number): number {
   const x = Math.max(0, ((Number(fortune) || 0) - 180) / 140);
   return 30 * Math.pow(10 / 30, x);
 }
+// Owner 2026-12-08 (client ccFindMeanHoursFor): one find takes on average 24 h of eligible Patch time at
+// 100T catch/s and Fortune 324, scaled by sqrt(100T / catch/s) and x3 per 140 Fortune, never under 1 h.
+// catch/s = the client's HUD figure kept in the save (corruption.rate). A save without it (older
+// client) keeps the Fortune-only curve above.
+export const PA_CC_FIND_REF_RATE = 100e12;
+export function paCcFindMeanHours(rate: number, fortune: number): number {
+  const r = Math.max(1, Number(rate) || 0);
+  const f = Number(fortune) || 0;
+  return Math.max(1, 24 * Math.sqrt(PA_CC_FIND_REF_RATE / r) * Math.pow(3, (324 - f) / 140));
+}
+export function paCcMythicMeanMs(save: any, fortune: number): number {
+  const rate = Number(save?.corruption?.rate);
+  if (Number.isFinite(rate) && rate > 0) return paCcFindMeanHours(Math.min(rate, 1e30), fortune) * 3600000;
+  return paCcMythicMeanDays(fortune) * 86400000;
+}
 // The part of a save that decides where automation catches (client ccFindsAutoZones + ccRouteList).
 export interface PaCcRouteCfg {
   other: boolean; fisher: boolean; sub: boolean;
