@@ -4,9 +4,14 @@ export const PA_MYTHIC_ZONES: Record<string, string[]> = {
   sea: ['my_sea_kraken', 'my_sea_buoy'], ocean: ['my_ocean_remora', 'my_ocean_message'],
   trench: ['my_trench_matriarch', 'my_trench_smoker'],
 };
+// Curve: 90 x (7/90)^(Fortune/180) (7 days at Fortune 180). Owner 2026-12-08: the curve continues past
+// 180 down to a 5-day floor, reached at Fortune ~204 (PA_MYTHIC_MAX_FORTUNE).
 export const PA_MYTHIC_MIN_MEAN_DAYS = 7;
 export const PA_MYTHIC_MAX_MEAN_DAYS = 90;
-export const PA_MYTHIC_MAX_FORTUNE = 180;
+export const PA_MYTHIC_CURVE_FORTUNE = 180;
+export const PA_MYTHIC_FLOOR_MEAN_DAYS = 5;
+export const PA_MYTHIC_MAX_FORTUNE = PA_MYTHIC_CURVE_FORTUNE * Math.log(PA_MYTHIC_FLOOR_MEAN_DAYS / PA_MYTHIC_MAX_MEAN_DAYS)
+  / Math.log(PA_MYTHIC_MIN_MEAN_DAYS / PA_MYTHIC_MAX_MEAN_DAYS);
 export const PA_MYTHIC_COOLDOWN_MS = 17 * 60 * 60 * 1000;
 const PA_MYTHIC_UNLOCKS: Record<string, { rod?: string; transport?: string }> = {
   pond: {}, river: { rod:'river_rod', transport:'waders' }, lake: { rod:'lake_rod', transport:'rowing_boat' },
@@ -101,8 +106,8 @@ export function paFortune(save: any): number {
   return Math.max(Math.max(0, Math.round(Number(save?.highestFortune)||0)), paFortuneRaw(save));
 }
 export function paMythicMeanDays(fortune: number): number {
-  const normalized = Math.max(0, Math.min(PA_MYTHIC_MAX_FORTUNE, Number(fortune) || 0)) / PA_MYTHIC_MAX_FORTUNE;
-  return PA_MYTHIC_MAX_MEAN_DAYS * Math.pow(PA_MYTHIC_MIN_MEAN_DAYS / PA_MYTHIC_MAX_MEAN_DAYS, normalized);
+  const normalized = Math.max(0, Math.min(PA_MYTHIC_MAX_FORTUNE, Number(fortune) || 0)) / PA_MYTHIC_CURVE_FORTUNE;
+  return Math.max(PA_MYTHIC_FLOOR_MEAN_DAYS, PA_MYTHIC_MAX_MEAN_DAYS * Math.pow(PA_MYTHIC_MIN_MEAN_DAYS / PA_MYTHIC_MAX_MEAN_DAYS, normalized));
 }
 export function paMythicTarget(random = Math.random): number {
   const u = Math.min(1 - Number.EPSILON, Math.max(Number.MIN_VALUE, random()));
@@ -121,7 +126,7 @@ export function paMythicPick(zone: string, discoveries: Record<string, number>, 
 // One Corrupted Mythic per Open Seas fishing zone, per Maelstrom cavern and per Abyss Descent zone. The clock advances only
 // while a Corruption Patch covers a zone where the player's automation works (own choice or Follow
 // Corruption Patches) and keeps its progress between Patches. Mean eligible days by Fortune:
-// 30 x (10/30)^clamp((Fortune - 180) / 140, 0, 1).
+// 30 x (10/30)^max(0, (Fortune - 180) / 140): 10 days at 320, and no upper Fortune limit (owner 2026-12-08).
 export const PA_CC_MYTHIC_OPEN = ['pond', 'river', 'lake', 'bay', 'sea', 'ocean', 'trench'];
 export const PA_CC_MYTHIC_CAVERNS = ['emerald_cavern', 'amber_cavern', 'amethyst_cavern', 'ruby_cavern', 'aquamarine_cavern',
   'opal_cavern', 'obsidian_cavern', 'topaz_cavern', 'sapphire_cavern', 'blue_diamond_cavern'];
@@ -139,7 +144,7 @@ const PA_CC_OTHER_UNITS = new Set(['fishing_net', 'reinforced_net', 'river_net',
 export const PA_CC_MYTHIC_ZONES = [...PA_CC_MYTHIC_OPEN, ...PA_CC_MYTHIC_CAVERNS, ...PA_CC_MYTHIC_ABYSS];
 export const PA_CC_MYTHIC_ITEMS = PA_CC_MYTHIC_ZONES.map(z => 'ccm_' + z);
 export function paCcMythicMeanDays(fortune: number): number {
-  const x = Math.max(0, Math.min(1, ((Number(fortune) || 0) - 180) / 140));
+  const x = Math.max(0, ((Number(fortune) || 0) - 180) / 140);
   return 30 * Math.pow(10 / 30, x);
 }
 // The part of a save that decides where automation catches (client ccFindsAutoZones + ccRouteList).
