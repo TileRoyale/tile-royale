@@ -2867,7 +2867,7 @@ app.get("/", (_req, res) => {
 });
 
 const PA_MIN_CLIENT_VERSION = "v0.1.5";
-const PA_LATEST_VERSION     = "v1.0.8.28"; // Build 720 [Production] — owner confirmed live on Play (2026-12-03)
+const PA_LATEST_VERSION     = "v1.0.8.32"; // Build 730 [Production] — owner confirmed live on Play (2026-12-09)
 // Store 2026-11-09.
 
 // iOS ships its own native App Store version numbers (e.g. "1.0.9"), set independently
