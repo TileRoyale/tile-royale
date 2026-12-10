@@ -5666,6 +5666,43 @@ app.get('/admin/pa/corrections/:uid', paAdminMiddleware, async (req, res) => {
   res.json({ ok: true, pending: true, corrections: row.corrections, createdAt: row.createdAt });
 });
 
+// Admin: ACI Trophy Room. Trophies live only in aci_trophies (the client always reads them from
+// /pa/aci/trophies), so a correction cannot grant them. GET lists the player's counts; POST adds
+// { top1, top3, top5 } admin trophies (max 100 each per call). Each gets a unique admin comp_id, so
+// they never collide with real competitions and never touch results or the winner-rotation cooldown.
+app.get('/admin/pa/aci/trophies/:uid', paAdminMiddleware, async (req, res) => {
+  const list = await getAciTrophies(req.params.uid);
+  const counts: Record<string, number> = { top1: 0, top3: 0, top5: 0 };
+  for (const t of list) if (counts[t.bracket] !== undefined) counts[t.bracket]++;
+  const points = counts.top1 * 3 + counts.top3 * 2 + counts.top5;
+  res.json({ ok: true, uid: req.params.uid, counts, points, total: list.length });
+});
+
+app.post('/admin/pa/aci/trophies/:uid', paAdminMiddleware, express.json(), async (req, res) => {
+  const { uid } = req.params;
+  const body = req.body || {};
+  const ranks: Record<string, number> = { top1: 1, top3: 2, top5: 4 };
+  const want: Record<string, number> = {};
+  for (const b of Object.keys(ranks)) {
+    const n = Math.floor(Number(body[b]) || 0);
+    if (n < 0 || n > 100) return res.status(400).json({ ok: false, error: b + ' must be 0..100' });
+    want[b] = n;
+  }
+  if (!want.top1 && !want.top3 && !want.top5) return res.status(400).json({ ok: false, error: 'nothing to grant' });
+  const stamp = Date.now();
+  let added = 0;
+  for (const b of Object.keys(ranks)) {
+    for (let i = 0; i < want[b]; i++) {
+      await recordAciTrophy(uid, `admin-${stamp}-${b}-${i}`, added % 30, b, ranks[b], 100, '', 0, 3000, 0, '0');
+      added++;
+    }
+  }
+  const list = await getAciTrophies(uid);
+  const counts: Record<string, number> = { top1: 0, top3: 0, top5: 0 };
+  for (const t of list) if (counts[t.bracket] !== undefined) counts[t.bracket]++;
+  res.json({ ok: true, uid, added, counts, points: counts.top1 * 3 + counts.top3 * 2 + counts.top5 });
+});
+
 // Find all saves that contain a specific bobber cosmetic id (for player recovery by unique cosmetic)
 // View last 3 save snapshots for a player (for manual recovery)
 app.get('/admin/pa/save-history/:uid', paAdminMiddleware, async (req, res) => {
