@@ -27,7 +27,7 @@ import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbSta
   ACI_MONTHLY_BEST_DAYS, ACI_MONTHLY_DIAMONDS, syncAciCooldownsForRange, getAciMonthlyStandings,
   isAciMonthFinalized, finalizeAciMonth, getAciMonthlyWinners, getAciMonthlyUnackedGrants, ackAciMonthlyGrant } from "./db";
 import * as firebaseAdmin from "firebase-admin";
-import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicMeanMs, paCcMythicClaim, paCcMythicNormCfg, paCcMythicRoutePeriods, paCcMythicEligibleRoutes } from "./paMythic";
+import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicMeanMs, paCcMythicClaim, paCcMythicNormCfg, paCcMythicRoutePeriods, paCcMythicEligibleRoutes, paCcMythicSettledAt } from "./paMythic";
 import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPendingZone, paMythicPick, paMythicTarget } from "./paMythic";
 import { publishCanvasBobber, lookupCanvasBobber, canvasLookupAllowed } from "./paCanvasBobber";
 import { getAciRewardBracket } from "./aciRanking";
@@ -2681,7 +2681,7 @@ app.get('/pa/cc-mythic/status', verifyPAToken, async (req, res) => {
     const nowMs = Date.now();
     const lastEvalMs = new Date(state.last_eval_at).getTime();
     const savedRaw = Number(save?._savedAt) || (saveRow?.updatedAt ? new Date(saveRow.updatedAt as any).getTime() : 0);
-    const saveAtMs = Math.min(nowMs, Number.isFinite(savedRaw) ? savedRaw : 0);
+    const saveAtMs = paCcMythicSettledAt(save, Math.min(nowMs, Number.isFinite(savedRaw) ? savedRaw : 0));
     const cfgNow = paCcMythicRouteCfg(save);
     let cfgPrev: any = null;
     try { cfgPrev = state.route_cfg ? paCcMythicNormCfg(JSON.parse(state.route_cfg), save) : null; } catch { cfgPrev = null; }

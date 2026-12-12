@@ -224,6 +224,37 @@ function paCcProducingZones(cfg: PaCcRouteCfg, at: PaCcActive): Set<string> {
   if (cfg.sub) paCcRoute('abyss', cfg.abyssOwn, at, cfg).forEach(z => out.add(z));
   return out;
 }
+// Corrupted Lure / Lens / Beacon (client finds.lureLog {r, b: bought at, s, e}; owner 2026-12-12): Patch
+// time of that region counts twice while one is in use. At most one purchase of the three per 30 h and
+// 1 h of use per purchase count, whatever the save says.
+const PA_CC_LURE_MS = 3600000, PA_CC_LURE_WAIT_MS = 30 * 3600000;
+export function paCcLureWindows(save: any): { r: string; s: number; e: number }[] {
+  const raw: any[] = Array.isArray(save?.corruption?.finds?.lureLog) ? save.corruption.finds.lureLog : [];
+  const log = raw.filter(x => x && PA_CC_REGION_ZONES[x.r] && Number.isFinite(x.b) && x.b > 0 && Number.isFinite(x.s) && Number.isFinite(x.e) && x.s >= x.b && x.e > x.s)
+    .sort((a, b) => a.b - b.b || a.s - b.s);
+  const out: { r: string; s: number; e: number }[] = [];
+  let buy = -Infinity, region = '', left = 0, end = 0;
+  for (const x of log) {
+    if (x.b !== buy) {
+      if (x.b - buy < PA_CC_LURE_WAIT_MS) continue;
+      buy = x.b; region = x.r; left = PA_CC_LURE_MS; end = 0;
+    }
+    if (x.r !== region) continue;
+    const s = Math.max(x.s, end), e = Math.min(x.e, s + left);
+    if (!(e > s)) continue;
+    out.push({ r: x.r, s, e });
+    left -= e - s; end = e;
+  }
+  return out;
+}
+// The moment up to which a save can be evaluated: while a Lure is in use, only as far as the client has
+// already settled its use (finds.at), so a save made just before that is not counted without the boost.
+export function paCcMythicSettledAt(save: any, saveAtMs: number): number {
+  const f = save?.corruption?.finds;
+  const inUse = ['open', 'cavern', 'abyss'].some(r => Number(f?.lure?.[r]) > 0);
+  const at = Number(f?.at);
+  return inUse && Number.isFinite(at) && at > 0 ? Math.min(saveAtMs, at) : saveAtMs;
+}
 // Eligible Patch time inside [fromMs, toMs) and the zone of the latest eligible stretch. With two route
 // configurations (the one confirmed at fromMs and the one at toMs) a stretch counts only when both
 // catch in the Patch zone, so a later zone choice is never applied backwards on its own. The clock runs
@@ -235,6 +266,8 @@ export function paCcMythicEligibleCfg(save: any, cfgs: PaCcRouteCfg[], fromMs: n
     .filter((p: any) => p && PA_CC_REGION_ZONES[p.r] && typeof p.z === 'string' && Number.isFinite(p.s) && Number.isFinite(p.e) && p.e > p.s);
   const cuts = new Set<number>([fromMs, toMs]);
   for (const p of log) { if (p.s > fromMs && p.s < toMs) cuts.add(p.s); if (p.e > fromMs && p.e < toMs) cuts.add(p.e); }
+  const lures = paCcLureWindows(save);
+  for (const l of lures) { if (l.s > fromMs && l.s < toMs) cuts.add(l.s); if (l.e > fromMs && l.e < toMs) cuts.add(l.e); }
   const pts = [...cuts].sort((a, b) => a - b);
   let ms = 0, zone: string | null = null;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -248,7 +281,8 @@ export function paCcMythicEligibleCfg(save: any, cfgs: PaCcRouteCfg[], fromMs: n
       if (PA_CC_MYTHIC_ZONES.includes(p.z) && sets.every(set => set.has(p.z)) && !hits.includes(p.z)) hits.push(p.z);
     }
     if (!hits.length) continue;
-    ms += pts[i + 1] - pts[i];
+    const boosted = new Set(lures.filter(l => l.s <= mid && mid < l.e && hits.some(z => paCcRegionOf(z) === l.r)).map(l => l.r));
+    ms += (pts[i + 1] - pts[i]) * (1 + boosted.size);
     zone = hits[Math.floor(Math.random() * hits.length)];
   }
   return { ms, zone };

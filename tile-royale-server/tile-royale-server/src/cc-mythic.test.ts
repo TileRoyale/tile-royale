@@ -1,6 +1,6 @@
 // Corrupted Mythic server rules (audit 2026-12-06). Run: npx ts-node src/cc-mythic.test.ts
 import assert from 'assert';
-import { paCcFindMeanHours, paCcMythicMeanMs, paCcMythicMeanDays, paCcMythicEligible, paCcMythicEligibleCfg, paCcMythicRouteCfg, paCcMythicClaim, paCcMythicRoutePeriods, paCcMythicEligibleRoutes } from './paMythic';
+import { paCcFindMeanHours, paCcMythicMeanMs, paCcMythicMeanDays, paCcMythicEligible, paCcMythicEligibleCfg, paCcMythicRouteCfg, paCcMythicClaim, paCcMythicRoutePeriods, paCcMythicEligibleRoutes, paCcLureWindows, paCcMythicSettledAt } from './paMythic';
 
 const H = 3600000;
 const t0 = Date.UTC(2026, 11, 6, 0);
@@ -22,6 +22,32 @@ function save(o: any = {}) {
   assert.strictEqual(paCcMythicEligible(save({ log, owned: [{ id: 'bathyal_drone' }], auto: ['river'] }), t0, t0 + 10 * H).ms, 0, 'submarine never fishes the Open Seas');
   assert.strictEqual(paCcMythicEligible(save({ log, owned: [{ id: 'unknown_unit' }], auto: ['river'] }), t0, t0 + 10 * H).ms, 0, 'unknown ids count for nothing');
   assert.strictEqual(paCcMythicEligible(save({ log, deciphered: false, owned: [{ id: 'fishing_net' }], auto: ['river'] }), t0, t0 + 10 * H).ms, 0);
+}
+
+// Corrupted Lure / Lens / Beacon: its region's Patch time counts twice; one purchase per 30 h, 1 h each.
+{
+  const log = [{ r: 'open', z: 'river', s: t0, e: t0 + 80 * H }];
+  const run = (lureLog: any[], auto = ['river']) => {
+    const s: any = save({ log, owned: [{ id: 'fishing_net' }], auto });
+    s.corruption.finds = { lureLog };
+    return paCcMythicEligible(s, t0, t0 + 80 * H).ms / H;
+  };
+  const L = (r: string, b: number, s: number, e: number) => ({ r, b: t0 + b * H, s: t0 + s * H, e: t0 + e * H });
+  assert.strictEqual(run([]), 80);
+  assert.strictEqual(run([L('open', 1, 2, 3)]), 81);
+  assert.strictEqual(run([L('open', 1, 2, 2.5), L('open', 1, 5, 5.5)]), 81, 'one hour in two parts');
+  assert.strictEqual(run([L('open', 1, 2, 60)]), 81, 'never more than 1 h per purchase');
+  assert.strictEqual(run([L('open', 1, 2, 3), L('open', 10, 11, 12)]), 81, 'second purchase too early');
+  assert.strictEqual(run([L('open', 1, 2, 3), L('open', 31, 32, 33)]), 82);
+  assert.strictEqual(run([L('cavern', 1, 2, 3)]), 80, 'Lens does nothing for an Open Seas Patch');
+  assert.strictEqual(run([L('open', 1, 2, 3)], ['pond']), 0, 'no Patch fished, nothing to double');
+  assert.strictEqual(run([{ r: 'x', b: 1, s: 2, e: 3 }, null, { r: 'open' }, L('open', 5, 2, 3)] as any[]), 80, 'bad rows ignored');
+  assert.strictEqual(paCcLureWindows({}).length, 0);
+  // A save with a Lure in use is evaluated only up to the settled moment.
+  const f = (lure: any, at: number) => ({ corruption: { finds: { lure, at } } });
+  assert.strictEqual(paCcMythicSettledAt(f({ open: 5 }, t0), t0 + H), t0);
+  assert.strictEqual(paCcMythicSettledAt(f({ open: 0 }, t0), t0 + H), t0 + H);
+  assert.strictEqual(paCcMythicSettledAt({}, t0 + H), t0 + H);
 }
 
 // Maelstrom Patch: needs a fisherman-type unit (cavern miners included); a net is not enough.
