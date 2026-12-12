@@ -42,6 +42,10 @@ function save(o: any = {}) {
   assert.strictEqual(run([L('cavern', 1, 2, 3)]), 80, 'Lens does nothing for an Open Seas Patch');
   assert.strictEqual(run([L('open', 1, 2, 3)], ['pond']), 0, 'no Patch fished, nothing to double');
   assert.strictEqual(run([{ r: 'x', b: 1, s: 2, e: 3 }, null, { r: 'open' }, L('open', 5, 2, 3)] as any[]), 80, 'bad rows ignored');
+  // Beacon: Abyss Patch.
+  const ab: any = save({ log: [{ r: 'abyss', z: 'abyss_gateway', s: t0, e: t0 + 5 * H }], owned: [{ id: 'bathyal_drone' }], sub: ['abyss_gateway'] });
+  ab.corruption.finds = { lureLog: [L('abyss', 1, 2, 3)] };
+  assert.strictEqual(paCcMythicEligible(ab, t0, t0 + 80 * H).ms / H, 6);
   assert.strictEqual(paCcLureWindows({}).length, 0);
   // A save with a Lure in use is evaluated only up to the settled moment.
   const f = (lure: any, at: number) => ({ corruption: { finds: { lure, at } } });

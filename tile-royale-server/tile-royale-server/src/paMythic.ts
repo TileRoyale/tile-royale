@@ -224,16 +224,16 @@ function paCcProducingZones(cfg: PaCcRouteCfg, at: PaCcActive): Set<string> {
   if (cfg.sub) paCcRoute('abyss', cfg.abyssOwn, at, cfg).forEach(z => out.add(z));
   return out;
 }
-// Corrupted Lure / Lens (client finds.lureLog {r, b: bought at, s, e}; owner 2026-12-12): Patch time of
+// Corrupted Lure / Lens / Beacon (client finds.lureLog {r, b: bought at, s, e}; owner 2026-12-12): Patch time of
 // that region counts twice while one is in use, at most 1 h per purchase whatever the save says. There is
 // no waiting time between purchases.
 const PA_CC_LURE_MS = 3600000;
 export function paCcLureWindows(save: any): { r: string; s: number; e: number }[] {
   const raw: any[] = Array.isArray(save?.corruption?.finds?.lureLog) ? save.corruption.finds.lureLog : [];
-  const log = raw.filter(x => x && (x.r === 'open' || x.r === 'cavern') && Number.isFinite(x.b) && x.b > 0 && Number.isFinite(x.s) && Number.isFinite(x.e) && x.s >= x.b && x.e > x.s)
+  const log = raw.filter(x => x && PA_CC_REGION_ZONES[x.r] && Number.isFinite(x.b) && x.b > 0 && Number.isFinite(x.s) && Number.isFinite(x.e) && x.s >= x.b && x.e > x.s)
     .sort((a, b) => a.s - b.s);
   const out: { r: string; s: number; e: number }[] = [];
-  const left = new Map<string, number>(), end: Record<string, number> = { open: 0, cavern: 0 };
+  const left = new Map<string, number>(), end: Record<string, number> = { open: 0, cavern: 0, abyss: 0 };
   for (const x of log) {
     const key = x.r + x.b, have = left.has(key) ? left.get(key)! : PA_CC_LURE_MS;
     const s = Math.max(x.s, end[x.r]), e = Math.min(x.e, s + have);
@@ -247,7 +247,7 @@ export function paCcLureWindows(save: any): { r: string; s: number; e: number }[
 // already settled its use (finds.at), so a save made just before that is not counted without the boost.
 export function paCcMythicSettledAt(save: any, saveAtMs: number): number {
   const f = save?.corruption?.finds;
-  const inUse = ['open', 'cavern'].some(r => Number(f?.lure?.[r]) > 0);
+  const inUse = ['open', 'cavern', 'abyss'].some(r => Number(f?.lure?.[r]) > 0);
   const at = Number(f?.at);
   return inUse && Number.isFinite(at) && at > 0 ? Math.min(saveAtMs, at) : saveAtMs;
 }
