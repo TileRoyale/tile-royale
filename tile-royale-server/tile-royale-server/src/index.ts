@@ -7,7 +7,7 @@ import { WebSocketTransport } from "@colyseus/ws-transport";
 import { monitor } from "@colyseus/monitor";
 import { TileRoyaleRoom } from "./rooms/TileRoyaleRoom";
 import { GauntletRoom } from "./rooms/GauntletRoom";
-import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbStatus, getGlobalStats, getWorldRecords, getPlayerPercentiles, findPlayerByTag, sendFriendRequest, respondFriendRequest, getFriends, getFriendRequests, getFriendsLeaderboard, getFriendshipStatus, getFavoriteMode, updatePlayerProgress, getPlayerAchievements, getNews, getLatestNews, createNewsPost, deleteNewsPost, upsertPlayer, writeGameResult, query, getPlayerNotifications, markNotificationRead, claimNotificationReward, createPlayerNotification, savePlayerData, loadPlayerData, upsertPushToken, getPushTokenCount, getPlayerPushToken, checkAndRecordPromoRedemption, getPromoStats, getTrustedDiamonds, setTrustedDiamonds, addTrustedDiamonds, getKothWeeklyLeaderboard, getKothDailyStats, claimKothDailyReward, claimKothWeeklyPrize, recordPurchaseReceipt, getPurchaseReceipt, getProcessedTokens, recordPAPurchaseReceipt, getPAPurchaseReceipt, getPurchaseSpendStats, upsertPracticeScore, getPracticeLeaderboard, createRingGrant, validateRingGrant, createRingTrade, acceptRingTrade, cancelRingTrade, upsertSoloScore, getSoloLeaderboard, getGauntletMMR, getGauntletLeaderboard, claimGauntletWeeklyReward, recordDailyLoginClaim, recordMissionClaim, getAndValidateModeRewardClaim, getModeRewardPercentile, deletePlayerData, resetAllPlayerData, recordTrophyMilestoneClaim, recordAchievementUnlock, hasAchievementUnlock, checkAdRewardCooldown, recordAdRewardClaim, recordOfflineRewardClaim, getPlayerLastSeen, recordDcClaim, recordDiamondSpend, getMissionServerCount, recordSurpriseGrant, recordLevelUpClaim, recordSoloLevelClaim, getPlayerGameStats, recordTicketEvent, recordDcSwap, recordKothFastestClaim, recordSoloMilestoneClaim, savePASave, savePASaveConditional, loadPASave, loadPASaveHistory, deletePAAccountData, checkAndRecordPARedeem, checkAndRecordPARedeemCapped, exportAllPASaves, getPAVerifiedProductIds, getPARemoteConfig, setPARemoteConfig, getPAPurchaseReceiptFull, isPAVoidedPurchaseProcessed, recordPAVoidedPurchase,
+import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbStatus, getGlobalStats, getWorldRecords, getPlayerPercentiles, findPlayerByTag, sendFriendRequest, respondFriendRequest, getFriends, getFriendRequests, getFriendsLeaderboard, getFriendshipStatus, getFavoriteMode, updatePlayerProgress, getPlayerAchievements, getNews, getLatestNews, createNewsPost, deleteNewsPost, upsertPlayer, writeGameResult, query, getPlayerNotifications, markNotificationRead, claimNotificationReward, createPlayerNotification, savePlayerData, loadPlayerData, upsertPushToken, getPushTokenCount, getPlayerPushToken, checkAndRecordPromoRedemption, getPromoStats, getTrustedDiamonds, setTrustedDiamonds, addTrustedDiamonds, getKothWeeklyLeaderboard, getKothDailyStats, claimKothDailyReward, claimKothWeeklyPrize, recordPurchaseReceipt, getPurchaseReceipt, getProcessedTokens, recordPAPurchaseReceipt, getPAPurchaseReceipt, getPurchaseSpendStats, upsertPracticeScore, getPracticeLeaderboard, createRingGrant, validateRingGrant, createRingTrade, acceptRingTrade, cancelRingTrade, upsertSoloScore, getSoloLeaderboard, getGauntletMMR, getGauntletLeaderboard, claimGauntletWeeklyReward, recordDailyLoginClaim, recordMissionClaim, getAndValidateModeRewardClaim, getModeRewardPercentile, deletePlayerData, resetAllPlayerData, recordTrophyMilestoneClaim, recordAchievementUnlock, hasAchievementUnlock, checkAdRewardCooldown, recordAdRewardClaim, recordOfflineRewardClaim, getPlayerLastSeen, recordDcClaim, recordDiamondSpend, getMissionServerCount, recordSurpriseGrant, recordLevelUpClaim, recordSoloLevelClaim, getPlayerGameStats, recordTicketEvent, recordDcSwap, recordKothFastestClaim, recordSoloMilestoneClaim, savePASave, savePASaveConditional, loadPASave, readPASave, loadPASaveHistory, deletePAAccountData, checkAndRecordPARedeem, checkAndRecordPARedeemCapped, exportAllPASaves, getPAVerifiedProductIds, getPARemoteConfig, setPARemoteConfig, getPAPurchaseReceiptFull, isPAVoidedPurchaseProcessed, recordPAVoidedPurchase,
   getCEActivePlayerCount, getCEContribution, upsertCEContribution, getCECommunityTotal, getCELeaderboard,
   getCEClaimedMilestones, hasCEMilestoneClaim, recordCEMilestoneClaim,
   hasCELbClaim, recordCELbClaim, getCEPlayerPercentile,
@@ -2440,7 +2440,9 @@ app.post("/pa/save", verifyPAToken, express.json({ limit: "500kb" }), async (req
   const { save } = req.body;
   if (!save || typeof save !== "object")
     return res.status(400).json({ ok: false, error: "invalid_request" });
-  const prev      = await loadPASave(uid);
+  const read      = await readPASave(uid);
+  if (!read.ok) return res.status(503).json({ ok: false, error: "db_unavailable" });
+  const prev      = read.save;
   const prevData  = prev ? JSON.parse(prev.saveJson) : null;
   const check     = await validatePASave(prevData, save, uid);
   if (!check.ok) {
@@ -2461,7 +2463,9 @@ app.post("/pa/save-v2", verifyPAToken, express.json({ limit: "500kb" }), async (
   const { save, expectedRevision, explicitReset, adoptLocalSave } = req.body;
   if (!save || typeof save !== "object")
     return res.status(400).json({ ok: false, error: "invalid_request" });
-  const prev      = await loadPASave(uid);
+  const read      = await readPASave(uid);
+  if (!read.ok) return res.status(503).json({ ok: false, error: "db_unavailable" });
+  const prev      = read.save;
   const prevData  = prev ? JSON.parse(prev.saveJson) : null;
   const check     = await validatePASave(prevData, save, uid);
   if (!check.ok) {
@@ -2513,7 +2517,9 @@ app.post("/pa/save-v2", verifyPAToken, express.json({ limit: "500kb" }), async (
 
 app.get("/pa/load/:uid", verifyPAToken, async (req, res) => {
   const uid = res.locals.paUid as string; // uid from token — ignores URL param
-  const data = await loadPASave(uid);
+  const read = await readPASave(uid);
+  if (!read.ok) return res.status(503).json({ ok: false, error: "db_unavailable" });
+  const data = read.save;
   const corrections = await popPACorrections(uid); // one-shot admin override; null if none pending
   if (!data) return res.json({ ok: true, save: null, revision: 0, ...(corrections ? { corrections } : {}) });
   res.json({ ok: true, save: JSON.parse(data.saveJson), revision: data.revision, updatedAt: data.updatedAt, ...(corrections ? { corrections } : {}) });
@@ -2526,7 +2532,9 @@ app.get("/pa/load/:uid", verifyPAToken, async (req, res) => {
 // NOT return the (potentially large) save payload, so it's safe to call on every resume.
 app.get("/pa/save-revision/:uid", verifyPAToken, async (req, res) => {
   const uid = res.locals.paUid as string;
-  const data = await loadPASave(uid);
+  const read = await readPASave(uid);
+  if (!read.ok) return res.status(503).json({ ok: false, error: "db_unavailable" });
+  const data = read.save;
   if (!data) return res.json({ ok: true, revision: 0, updatedAt: null });
   res.json({ ok: true, revision: data.revision, updatedAt: data.updatedAt });
 });

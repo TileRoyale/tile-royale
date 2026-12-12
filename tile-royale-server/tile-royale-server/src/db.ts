@@ -10,7 +10,37 @@ let dbAvailable = false;
 let dbError: string | null = null;
 let dbUrlDetected = false;
 
-export async function initDb(): Promise<void> {
+// A failed start-up must never leave the server running without its database. Creating/altering the
+// tables can deadlock with the previous container, which still serves players while a deploy
+// switches over (2026-12-12: one such deadlock turned the database off until the next restart and
+// every cloud save was refused). Any failure is therefore retried until it succeeds: the first
+// attempts are awaited, later ones continue in the background so the HTTP server can start.
+const DB_INIT_AWAITED_ATTEMPTS = 5;
+
+export async function initDb(
+  attempt: () => Promise<void> = _initDbOnce,
+  ready: () => boolean = () => dbAvailable || !dbUrlDetected,
+  delayMs: (n: number) => number = n => Math.min(30000, 1000 * n),
+): Promise<void> {
+  const wait = (n: number) => new Promise<void>(r => setTimeout(r, delayMs(n)));
+  let n = 1;
+  await attempt();
+  while (!ready() && n < DB_INIT_AWAITED_ATTEMPTS) {
+    await wait(n++);
+    console.warn(`[DB] Retrying start-up, attempt ${n}`);
+    await attempt();
+  }
+  if (ready()) return;
+  void (async () => {
+    while (!ready()) {
+      await wait(n++);
+      console.warn(`[DB] Retrying start-up in the background, attempt ${n}`);
+      await attempt();
+    }
+  })().catch(err => console.error("[DB] Background retry stopped:", err?.message || err));
+}
+
+async function _initDbOnce(): Promise<void> {
   const url = process.env.DATABASE_URL;
   dbUrlDetected = !!url;
 
@@ -68,7 +98,9 @@ export async function initDb(): Promise<void> {
     if (err?.position) console.error("[DB]    position:", err.position);
     if (err?.hint)     console.error("[DB]    hint:", err.hint);
     if (err?.where)    console.error("[DB]    where:", err.where);
+    const failed = pool;
     pool = null;
+    failed?.end().catch(() => {});
   }
 }
 
@@ -2100,6 +2132,20 @@ export async function loadPASaveHistory(uid: string): Promise<Array<{ saveJson: 
     [uid]
   );
   return (rows || []).map((r: any) => ({ saveJson: r.save_json, savedAt: r.saved_at }));
+}
+
+// Same read, but tells "this player has no save" (save: null) apart from "the database could not be
+// read" (ok: false). The save endpoints must never answer "no save" for a failed read: the client
+// would treat the account as brand new, and a save would be accepted without its regression check.
+export async function readPASave(uid: string, queryRows = query):
+  Promise<{ ok: boolean; save: { saveJson: string; updatedAt: string; revision: number } | null }> {
+  let failed = false;
+  const save = await loadPASave(uid, async (sql, params) => {
+    const rows = await queryRows(sql, params);
+    if (rows === null) failed = true;
+    return rows;
+  });
+  return { ok: !failed, save };
 }
 
 export async function loadPASave(uid: string, queryRows = query): Promise<{ saveJson: string; updatedAt: string; revision: number } | null> {
