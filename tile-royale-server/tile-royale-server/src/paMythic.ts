@@ -224,26 +224,22 @@ function paCcProducingZones(cfg: PaCcRouteCfg, at: PaCcActive): Set<string> {
   if (cfg.sub) paCcRoute('abyss', cfg.abyssOwn, at, cfg).forEach(z => out.add(z));
   return out;
 }
-// Corrupted Lure / Lens / Beacon (client finds.lureLog {r, b: bought at, s, e}; owner 2026-12-12): Patch
-// time of that region counts twice while one is in use. At most one purchase of the three per 30 h and
-// 1 h of use per purchase count, whatever the save says.
-const PA_CC_LURE_MS = 3600000, PA_CC_LURE_WAIT_MS = 30 * 3600000;
+// Corrupted Lure / Lens (client finds.lureLog {r, b: bought at, s, e}; owner 2026-12-12): Patch time of
+// that region counts twice while one is in use, at most 1 h per purchase whatever the save says. There is
+// no waiting time between purchases.
+const PA_CC_LURE_MS = 3600000;
 export function paCcLureWindows(save: any): { r: string; s: number; e: number }[] {
   const raw: any[] = Array.isArray(save?.corruption?.finds?.lureLog) ? save.corruption.finds.lureLog : [];
-  const log = raw.filter(x => x && PA_CC_REGION_ZONES[x.r] && Number.isFinite(x.b) && x.b > 0 && Number.isFinite(x.s) && Number.isFinite(x.e) && x.s >= x.b && x.e > x.s)
-    .sort((a, b) => a.b - b.b || a.s - b.s);
+  const log = raw.filter(x => x && (x.r === 'open' || x.r === 'cavern') && Number.isFinite(x.b) && x.b > 0 && Number.isFinite(x.s) && Number.isFinite(x.e) && x.s >= x.b && x.e > x.s)
+    .sort((a, b) => a.s - b.s);
   const out: { r: string; s: number; e: number }[] = [];
-  let buy = -Infinity, region = '', left = 0, end = 0;
+  const left = new Map<string, number>(), end: Record<string, number> = { open: 0, cavern: 0 };
   for (const x of log) {
-    if (x.b !== buy) {
-      if (x.b - buy < PA_CC_LURE_WAIT_MS) continue;
-      buy = x.b; region = x.r; left = PA_CC_LURE_MS; end = 0;
-    }
-    if (x.r !== region) continue;
-    const s = Math.max(x.s, end), e = Math.min(x.e, s + left);
+    const key = x.r + x.b, have = left.has(key) ? left.get(key)! : PA_CC_LURE_MS;
+    const s = Math.max(x.s, end[x.r]), e = Math.min(x.e, s + have);
     if (!(e > s)) continue;
     out.push({ r: x.r, s, e });
-    left -= e - s; end = e;
+    left.set(key, have - (e - s)); end[x.r] = e;
   }
   return out;
 }
@@ -251,7 +247,7 @@ export function paCcLureWindows(save: any): { r: string; s: number; e: number }[
 // already settled its use (finds.at), so a save made just before that is not counted without the boost.
 export function paCcMythicSettledAt(save: any, saveAtMs: number): number {
   const f = save?.corruption?.finds;
-  const inUse = ['open', 'cavern', 'abyss'].some(r => Number(f?.lure?.[r]) > 0);
+  const inUse = ['open', 'cavern'].some(r => Number(f?.lure?.[r]) > 0);
   const at = Number(f?.at);
   return inUse && Number.isFinite(at) && at > 0 ? Math.min(saveAtMs, at) : saveAtMs;
 }

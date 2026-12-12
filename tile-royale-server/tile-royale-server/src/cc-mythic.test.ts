@@ -24,7 +24,7 @@ function save(o: any = {}) {
   assert.strictEqual(paCcMythicEligible(save({ log, deciphered: false, owned: [{ id: 'fishing_net' }], auto: ['river'] }), t0, t0 + 10 * H).ms, 0);
 }
 
-// Corrupted Lure / Lens / Beacon: its region's Patch time counts twice; one purchase per 30 h, 1 h each.
+// Corrupted Lure / Lens: its region's Patch time counts twice, 1 h per purchase, no wait between purchases.
 {
   const log = [{ r: 'open', z: 'river', s: t0, e: t0 + 80 * H }];
   const run = (lureLog: any[], auto = ['river']) => {
@@ -37,8 +37,8 @@ function save(o: any = {}) {
   assert.strictEqual(run([L('open', 1, 2, 3)]), 81);
   assert.strictEqual(run([L('open', 1, 2, 2.5), L('open', 1, 5, 5.5)]), 81, 'one hour in two parts');
   assert.strictEqual(run([L('open', 1, 2, 60)]), 81, 'never more than 1 h per purchase');
-  assert.strictEqual(run([L('open', 1, 2, 3), L('open', 10, 11, 12)]), 81, 'second purchase too early');
-  assert.strictEqual(run([L('open', 1, 2, 3), L('open', 31, 32, 33)]), 82);
+  assert.strictEqual(run([L('open', 1, 2, 3), L('open', 3, 3, 4)]), 82, 'next purchase straight away');
+  assert.strictEqual(run([L('open', 1, 2, 3), L('cavern', 1, 2, 3), L('open', 3, 2.5, 3.5)]), 81, 'Lens beside it and a forged overlap add nothing');
   assert.strictEqual(run([L('cavern', 1, 2, 3)]), 80, 'Lens does nothing for an Open Seas Patch');
   assert.strictEqual(run([L('open', 1, 2, 3)], ['pond']), 0, 'no Patch fished, nothing to double');
   assert.strictEqual(run([{ r: 'x', b: 1, s: 2, e: 3 }, null, { r: 'open' }, L('open', 5, 2, 3)] as any[]), 80, 'bad rows ignored');
