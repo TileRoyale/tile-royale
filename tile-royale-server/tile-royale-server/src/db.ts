@@ -1,5 +1,5 @@
 import { Pool } from "pg";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 
 // ─── Connection ────────────────────────────────────────────────────────────────
 // DATABASE_URL is set as a Railway environment variable.
@@ -63,7 +63,7 @@ async function _initDbOnce(): Promise<void> {
   pool = new Pool({
     connectionString: url,
     ssl: { rejectUnauthorized: false }, // required on Railway
-    max: 10,
+    max: 20,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 5000,
   });
@@ -2040,6 +2040,7 @@ export async function savePASave(uid: string, saveJson: string): Promise<boolean
          updated_at = now()`,
       [uid, saveJson]
     );
+    if (result !== null) _rememberPASaveText(uid, saveJson);
     return result !== null;
   } catch (err) {
     console.error('[DB] savePASave error:', err);
@@ -2110,7 +2111,10 @@ export async function savePASaveConditional(
       [uid, saveJson, expectedRevision]
     );
     if (result === null) return { ok: false, conflict: false };
-    if (result.length === 1) return { ok: true, conflict: false, revision: Number(result[0].revision) };
+    if (result.length === 1) {
+      _rememberPASaveText(uid, saveJson);
+      return { ok: true, conflict: false, revision: Number(result[0].revision) };
+    }
     // 0 rows returned: the row exists but its revision didn't match expectedRevision (a real
     // conflict — ON CONFLICT's UPDATE...WHERE excluded it, and since a conflict existed the
     // INSERT branch was never taken either). Fetch the current state to report it to the caller.
@@ -2148,13 +2152,47 @@ export async function readPASave(uid: string, queryRows = query):
   return { ok: !failed, save };
 }
 
+// The last known text of recently used saves. A save is 0.4 MB on average and up to 1.2 MB, and the
+// database sits in another region, so transferring it for every save and status request filled all
+// connections whenever that link was slow (2026-12-12). The database stays the only authority: every
+// read still goes to it and compares md5(save_json) of the current row, so this copy is used only
+// when it is byte for byte identical. The revision is not enough, some writes do not raise it.
+const PA_SAVE_TEXT_MAX_CHARS = 60_000_000;
+const _paSaveText = new Map<string, { text: string; md5: string }>();
+let _paSaveTextChars = 0;
+
+function _forgetPASaveText(uid: string): void {
+  const old = _paSaveText.get(uid);
+  if (!old) return;
+  _paSaveTextChars -= old.text.length;
+  _paSaveText.delete(uid);
+}
+
+function _rememberPASaveText(uid: string, text: string): void {
+  _forgetPASaveText(uid);
+  _paSaveText.set(uid, { text, md5: createHash('md5').update(text, 'utf8').digest('hex') });
+  _paSaveTextChars += text.length;
+  while (_paSaveTextChars > PA_SAVE_TEXT_MAX_CHARS && _paSaveText.size > 1)
+    _forgetPASaveText(_paSaveText.keys().next().value as string);
+}
+
 export async function loadPASave(uid: string, queryRows = query): Promise<{ saveJson: string; updatedAt: string; revision: number } | null> {
-  const rows = await queryRows(
-    `SELECT save_json, updated_at, revision FROM pa_save_data WHERE uid = $1`,
-    [uid]
-  );
+  const known = _paSaveText.get(uid);
+  const rows = known
+    ? await queryRows(
+        `SELECT CASE WHEN md5(save_json) = $2 THEN NULL ELSE save_json END AS save_json, updated_at, revision
+         FROM pa_save_data WHERE uid = $1`,
+        [uid, known.md5]
+      )
+    : await queryRows(
+        `SELECT save_json, updated_at, revision FROM pa_save_data WHERE uid = $1`,
+        [uid]
+      );
   if (!rows?.length) return null;
-  return { saveJson: rows[0].save_json, updatedAt: rows[0].updated_at, revision: Number(rows[0].revision) || 1 };
+  // save_json is NOT NULL in the table, so null here only means "identical to the known text".
+  const saveJson: string = rows[0].save_json === null && known ? known.text : rows[0].save_json;
+  if (!known || saveJson !== known.text) _rememberPASaveText(uid, saveJson);
+  return { saveJson, updatedAt: rows[0].updated_at, revision: Number(rows[0].revision) || 1 };
 }
 
 // Permanently removes every Patient Angler record that is keyed to a Firebase UID.

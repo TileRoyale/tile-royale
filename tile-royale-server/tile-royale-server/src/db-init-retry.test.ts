@@ -1,5 +1,6 @@
 import assert from 'assert';
-import { initDb, readPASave } from './db';
+import { createHash } from 'crypto';
+import { initDb, loadPASave, readPASave } from './db';
 
 (async () => {
   // Fails twice, then succeeds: initDb resolves only when the database is ready.
@@ -26,5 +27,20 @@ import { initDb, readPASave } from './db';
   const row = { save_json: '{"a":1}', updated_at: 't', revision: 7 };
   assert.deepStrictEqual(await readPASave('u', async () => [row]), { ok: true, save: { saveJson: '{"a":1}', updatedAt: 't', revision: 7 } });
   assert.deepStrictEqual(await readPASave('u'), { ok: false, save: null }); // database not connected
+
+  // The remembered text is used only while it is identical to the row in the database.
+  let stored = '{"name":"\u00d5ngitseja \u6d77 \ud83d\udc1f","n":1}', rev = 1, sent = 0;
+  const dbRows = async (_sql: string, params?: any[]) => {
+    const same = params?.[1] === createHash('md5').update(stored, 'utf8').digest('hex');
+    if (!same) sent++;
+    return [{ save_json: same ? null : stored, updated_at: 't', revision: rev }];
+  };
+  for (let i = 0; i < 3; i++) assert.strictEqual((await loadPASave('c', dbRows))!.saveJson, stored);
+  assert.strictEqual(sent, 1);
+  stored = '{"n":2}'; // changed by another writer WITHOUT a new revision
+  assert.strictEqual((await loadPASave('c', dbRows))!.saveJson, '{"n":2}');
+  assert.strictEqual((await loadPASave('c', dbRows))!.saveJson, '{"n":2}');
+  assert.strictEqual(sent, 2);
+  assert.strictEqual(await loadPASave('c', async () => []), null); // row deleted
   console.log('db-init-retry: ok');
 })().catch(e => { console.error(e); process.exit(1); });
