@@ -69,6 +69,24 @@ function save(o: any = {}) {
   assert.strictEqual(paCcMythicEligible(s, t0, t0 + 8 * H).ms, 8 * H, 'two eligible Patches at once do not double the clock');
 }
 
+// Several Patches in one region (owner 2026-12-12): any fished one counts, the clock still runs once.
+{
+  const log = [
+    { r: 'open', z: 'river', s: t0, e: t0 + 24 * H },      // a Patch made longer by later finds
+    { r: 'open', z: 'ocean', s: t0 + H, e: t0 + 9 * H },   // newer, not fished
+    { r: 'open', z: 'pond', s: t0 + 2 * H, e: t0 + 10 * H },
+  ];
+  const own = save({ log, owned: [{ id: 'fishing_net' }], auto: ['river', 'bay'] });
+  const r = paCcMythicEligible(own, t0, t0 + 24 * H);
+  assert.strictEqual(r.ms, 24 * H); assert.strictEqual(r.zone, 'river');
+  // Follow: river stays, bay moves to the newest Patch (pond); both can give the find.
+  const fol = save({ log, owned: [{ id: 'fishing_net' }], auto: ['river', 'bay'], follow: { open: true }, lv: { cartography: 1 } });
+  const zones = new Set<string | null>();
+  for (let i = 0; i < 200; i++) zones.add(paCcMythicEligible(fol, t0 + 3 * H, t0 + 4 * H).zone);
+  assert.deepStrictEqual([...zones].sort(), ['pond', 'river']);
+  assert.strictEqual(paCcMythicEligible(fol, t0, t0 + 24 * H).ms, 24 * H, 'not doubled');
+}
+
 // Route log: a zone or Follow change ends the old route at the moment of the change.
 {
   const M = 60000;

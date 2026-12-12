@@ -191,30 +191,43 @@ export function paCcMythicRouteCfg(save: any): PaCcRouteCfg {
   };
 }
 const PA_CC_REGION_ZONES: Record<string, string[]> = { open: PA_CC_MYTHIC_OPEN, cavern: PA_CC_MYTHIC_CAVERNS, abyss: PA_CC_MYTHIC_ABYSS };
-// Client ccRouteList: with Follow on, the Patch zone joins the list (or replaces the last zone of its region).
-function paCcRoute(region: string, list: string[], patch: any, cfg: PaCcRouteCfg): string[] {
-  if (!(cfg.follow as any)[region] || !patch || !PA_CC_REGION_ZONES[region].includes(patch.z) || list.includes(patch.z)) return list;
+// Active Patches per region, newest first. Since 2026-12-12 a region can have several at once.
+type PaCcActive = Record<string, any[]>;
+function paCcRegionOf(z: string): string { return PA_CC_MYTHIC_CAVERNS.includes(z) ? 'cavern' : PA_CC_MYTHIC_ABYSS.includes(z) ? 'abyss' : 'open'; }
+// Client ccRouteList: with Follow on, the newest Patch zone the list does not have yet joins it, or
+// replaces the last zone of its region that has no Patch. A zone already in a Patch is never moved.
+function paCcRoute(region: string, list: string[], at: PaCcActive, cfg: PaCcRouteCfg): string[] {
+  if (!(cfg.follow as any)[region]) return list;
+  const patch = (at[region] || []).find(p => PA_CC_REGION_ZONES[region].includes(p.z) && !list.includes(p.z));
+  if (!patch) return list;
   if (list.length < 2) return list.concat([patch.z]);
   const out = list.slice();
+  const free = (z: string) => !(at[paCcRegionOf(z)] || []).some(p => p.z === z);
   let idx = -1;
-  for (let i = out.length - 1; i >= 0; i--) if (PA_CC_REGION_ZONES[region].includes(out[i])) { idx = i; break; }
-  out[idx < 0 ? out.length - 1 : idx] = patch.z;
+  for (let i = out.length - 1; i >= 0; i--) if (paCcRegionOf(out[i]) === region && free(out[i])) { idx = i; break; }
+  if (idx < 0) {
+    if (out.some(z => paCcRegionOf(z) === region)) return list;
+    for (let i = out.length - 1; i >= 0; i--) if (free(out[i])) { idx = i; break; }
+  }
+  if (idx < 0) return list;
+  out[idx] = patch.z;
   return out;
 }
 // Zones where automation really catches while these Patches are active (client ccFindsAutoZones).
-function paCcProducingZones(cfg: PaCcRouteCfg, at: Record<string, any>): Set<string> {
+function paCcProducingZones(cfg: PaCcRouteCfg, at: PaCcActive): Set<string> {
   const out = new Set<string>();
   const caverns = new Set(PA_CC_MYTHIC_CAVERNS);
-  const auto = paCcRoute('open', cfg.auto, at.open, cfg);
-  const fish = paCcRoute('cavern', cfg.fisherOwn.length ? cfg.fisherOwn : auto, at.cavern, cfg);
+  const auto = paCcRoute('open', cfg.auto, at, cfg);
+  const fish = paCcRoute('cavern', cfg.fisherOwn.length ? cfg.fisherOwn : auto, at, cfg);
   if (cfg.other) auto.filter(z => !caverns.has(z)).forEach(z => out.add(z));
   if (cfg.fisher) fish.forEach(z => out.add(z));
-  if (cfg.sub) paCcRoute('abyss', cfg.abyssOwn, at.abyss, cfg).forEach(z => out.add(z));
+  if (cfg.sub) paCcRoute('abyss', cfg.abyssOwn, at, cfg).forEach(z => out.add(z));
   return out;
 }
 // Eligible Patch time inside [fromMs, toMs) and the zone of the latest eligible stretch. With two route
 // configurations (the one confirmed at fromMs and the one at toMs) a stretch counts only when both
-// catch in the Patch zone, so a later zone choice is never applied backwards on its own.
+// catch in the Patch zone, so a later zone choice is never applied backwards on its own. The clock runs
+// once however many Patches are fished; the zone is a random one of those in the latest eligible stretch.
 export function paCcMythicEligibleCfg(save: any, cfgs: PaCcRouteCfg[], fromMs: number, toMs: number): { ms: number; zone: string | null } {
   const c = save?.corruption;
   if (!c || !c.deciphered || !(toMs > fromMs) || !cfgs.length) return { ms: 0, zone: null };
@@ -226,18 +239,17 @@ export function paCcMythicEligibleCfg(save: any, cfgs: PaCcRouteCfg[], fromMs: n
   let ms = 0, zone: string | null = null;
   for (let i = 0; i < pts.length - 1; i++) {
     const mid = (pts[i] + pts[i + 1]) / 2;
-    const at: Record<string, any> = {};
-    for (const p of log) if (p.s <= mid && mid < p.e && (!at[p.r] || p.s >= at[p.r].s)) at[p.r] = p;
+    const at: PaCcActive = { open: [], cavern: [], abyss: [] };
+    for (const p of log) if (p.s <= mid && mid < p.e) at[p.r].push(p);
+    for (const r of Object.keys(at)) at[r].sort((a, b) => b.s - a.s);
     const sets = cfgs.map(cfg => paCcProducingZones(cfg, at));
-    let hit: any = null;
-    for (const region of ['open', 'cavern', 'abyss']) {
-      const p = at[region];
-      if (!p || !PA_CC_MYTHIC_ZONES.includes(p.z) || !sets.every(set => set.has(p.z))) continue;
-      if (!hit || p.s >= hit.s) hit = p;
+    const hits: string[] = [];
+    for (const region of ['open', 'cavern', 'abyss']) for (const p of at[region]) {
+      if (PA_CC_MYTHIC_ZONES.includes(p.z) && sets.every(set => set.has(p.z)) && !hits.includes(p.z)) hits.push(p.z);
     }
-    if (!hit) continue;
+    if (!hits.length) continue;
     ms += pts[i + 1] - pts[i];
-    zone = hit.z;
+    zone = hits[Math.floor(Math.random() * hits.length)];
   }
   return { ms, zone };
 }
