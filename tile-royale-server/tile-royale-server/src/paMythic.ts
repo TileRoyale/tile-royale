@@ -243,13 +243,21 @@ export function paCcLureWindows(save: any): { r: string; s: number; e: number }[
   }
   return out;
 }
-// The moment up to which a save can be evaluated: while a Lure is in use, only as far as the client has
-// already settled its use (finds.at), so a save made just before that is not counted without the boost.
+// Patch time the player fished by hand (client finds.manualLog {z, s, e}; owner 2026-12-12). It counts
+// exactly like automation time, and a moment counts once even when both fish, so fishing by hand never
+// gives a better chance than automation.
+export function paCcManualWindows(save: any): { z: string; s: number; e: number }[] {
+  const raw: any[] = Array.isArray(save?.corruption?.finds?.manualLog) ? save.corruption.finds.manualLog : [];
+  return raw.filter(x => x && PA_CC_MYTHIC_ZONES.includes(x.z) && Number.isFinite(x.s) && Number.isFinite(x.e) && x.e > x.s).slice(-500);
+}
+// The moment up to which a save can be evaluated: while a Lure is in use or the player fishes by hand,
+// only as far as the client has already settled it (finds.at), so that time is not skipped.
 export function paCcMythicSettledAt(save: any, saveAtMs: number): number {
   const f = save?.corruption?.finds;
   const inUse = ['open', 'cavern', 'abyss'].some(r => Number(f?.lure?.[r]) > 0);
   const at = Number(f?.at);
-  return inUse && Number.isFinite(at) && at > 0 ? Math.min(saveAtMs, at) : saveAtMs;
+  const byHand = paCcManualWindows(save).some(m => m.e >= at - 2000);
+  return (inUse || byHand) && Number.isFinite(at) && at > 0 ? Math.min(saveAtMs, at) : saveAtMs;
 }
 // Eligible Patch time inside [fromMs, toMs) and the zone of the latest eligible stretch. With two route
 // configurations (the one confirmed at fromMs and the one at toMs) a stretch counts only when both
@@ -264,6 +272,8 @@ export function paCcMythicEligibleCfg(save: any, cfgs: PaCcRouteCfg[], fromMs: n
   for (const p of log) { if (p.s > fromMs && p.s < toMs) cuts.add(p.s); if (p.e > fromMs && p.e < toMs) cuts.add(p.e); }
   const lures = paCcLureWindows(save);
   for (const l of lures) { if (l.s > fromMs && l.s < toMs) cuts.add(l.s); if (l.e > fromMs && l.e < toMs) cuts.add(l.e); }
+  const manual = paCcManualWindows(save).filter(m => m.s < toMs && m.e > fromMs);
+  for (const m of manual) { if (m.s > fromMs) cuts.add(m.s); if (m.e < toMs) cuts.add(m.e); }
   const pts = [...cuts].sort((a, b) => a - b);
   let ms = 0, zone: string | null = null;
   for (let i = 0; i < pts.length - 1; i++) {
@@ -272,9 +282,10 @@ export function paCcMythicEligibleCfg(save: any, cfgs: PaCcRouteCfg[], fromMs: n
     for (const p of log) if (p.s <= mid && mid < p.e) at[p.r].push(p);
     for (const r of Object.keys(at)) at[r].sort((a, b) => b.s - a.s);
     const sets = cfgs.map(cfg => paCcProducingZones(cfg, at));
+    const hand = new Set(manual.filter(m => m.s <= mid && mid < m.e).map(m => m.z));
     const hits: string[] = [];
     for (const region of ['open', 'cavern', 'abyss']) for (const p of at[region]) {
-      if (PA_CC_MYTHIC_ZONES.includes(p.z) && sets.every(set => set.has(p.z)) && !hits.includes(p.z)) hits.push(p.z);
+      if (PA_CC_MYTHIC_ZONES.includes(p.z) && (hand.has(p.z) || sets.every(set => set.has(p.z))) && !hits.includes(p.z)) hits.push(p.z);
     }
     if (!hits.length) continue;
     const boosted = new Set(lures.filter(l => l.s <= mid && mid < l.e && hits.some(z => paCcRegionOf(z) === l.r)).map(l => l.r));

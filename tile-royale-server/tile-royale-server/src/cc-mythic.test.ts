@@ -42,6 +42,22 @@ function save(o: any = {}) {
   assert.strictEqual(run([L('cavern', 1, 2, 3)]), 80, 'Lens does nothing for an Open Seas Patch');
   assert.strictEqual(run([L('open', 1, 2, 3)], ['pond']), 0, 'no Patch fished, nothing to double');
   assert.strictEqual(run([{ r: 'x', b: 1, s: 2, e: 3 }, null, { r: 'open' }, L('open', 5, 2, 3)] as any[]), 80, 'bad rows ignored');
+  // Fishing by hand: same time as automation, never counted twice, only inside a Patch.
+  const hand = (manualLog: any[], auto: string[], lureLog: any[] = []) => {
+    const s: any = save({ log: [{ r: 'open', z: 'river', s: t0, e: t0 + 10 * H }], owned: [{ id: 'fishing_net' }], auto });
+    s.corruption.finds = { manualLog, lureLog };
+    return paCcMythicEligible(s, t0 - 5 * H, t0 + 20 * H);
+  };
+  const M = (z: string, s: number, e: number) => ({ z, s: t0 + s * H, e: t0 + e * H });
+  assert.strictEqual(hand([M('river', 2, 4)], ['pond']).ms, 2 * H);
+  assert.strictEqual(hand([M('river', 2, 4)], ['pond']).zone, 'river');
+  assert.strictEqual(hand([M('river', 2, 4), M('river', 3, 4)], ['pond']).ms, 2 * H, 'overlap counts once');
+  assert.strictEqual(hand([M('river', -5, 20)], ['river']).ms, 10 * H, 'automation and hand together count once');
+  assert.strictEqual(hand([M('river', -5, 20)], ['pond']).ms, 10 * H, 'only inside the Patch');
+  assert.strictEqual(hand([M('pond', 0, 10)], ['lake']).ms, 0, 'zone without a Patch');
+  assert.strictEqual(hand([M('river', 2, 4)], ['pond'], [L('open', 1, 2, 3)]).ms, 3 * H, 'Lure doubles it the same way');
+  assert.strictEqual(hand([null, { z: 'x', s: 1, e: 2 }, { z: 'river' }], ['pond']).ms, 0);
+  assert.strictEqual(paCcMythicSettledAt({ corruption: { finds: { at: t0, manualLog: [M('river', -1, 0)] } } }, t0 + H), t0);
   // Beacon: Abyss Patch.
   const ab: any = save({ log: [{ r: 'abyss', z: 'abyss_gateway', s: t0, e: t0 + 5 * H }], owned: [{ id: 'bathyal_drone' }], sub: ['abyss_gateway'] });
   ab.corruption.finds = { lureLog: [L('abyss', 1, 2, 3)] };
