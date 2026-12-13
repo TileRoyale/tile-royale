@@ -4826,6 +4826,8 @@ const PA_REDEEM_CODES: Record<string, {
   'GIFT100ZV':       { diamonds: 100, harborItems: { patience_hourglass: 5 }, minBuild: 630, maxUses: 1, targetUid: 'ZV3mgnULx2MMdcx0oBKkRjhJRX33', desc: '100 Diamonds + 5 Patience Hourglasses - thank you!' },
   // 2nd Advent (owner 2026-12-06): once per player, active until end of 12.12 Estonian time (eve of the 3rd Advent).
   'ADVENT2':         { harborItems: { patience_hourglass: 25 }, minBuild: 630, expires: '2026-12-12T21:59:59Z', desc: 'Happy 2nd Advent! 25 Patience Hourglasses!' },
+  // 3rd Advent (owner 2026-12-13): once per player, active until end of 19.12 Estonian time (eve of the 4th Advent).
+  'ADVENT3':         { diamonds: 250, harborItems: { patience_hourglass: 25 }, minBuild: 630, expires: '2026-12-19T21:59:59Z', desc: 'Happy 3rd Advent! 250 Diamonds + 25 Patience Hourglasses!' },
   // Riddle hunt 2 (owner 2026-12-06), same rules as GHOSTREEF: the first 10 players with at least 1 prestige get 10 Patience Hourglasses.
   'KRAKENFROST':     { harborItems: { patience_hourglass: 10 }, maxUses: 10, minPrestige: 1, minBuild: 630, desc: 'Riddle Hunt solved! You are one of the first 10 - 10 Patience Hourglasses!' },
 };
