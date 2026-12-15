@@ -12,7 +12,12 @@ export const PA_MYTHIC_CURVE_FORTUNE = 180;
 export const PA_MYTHIC_FLOOR_MEAN_DAYS = 5;
 export const PA_MYTHIC_MAX_FORTUNE = PA_MYTHIC_CURVE_FORTUNE * Math.log(PA_MYTHIC_FLOOR_MEAN_DAYS / PA_MYTHIC_MAX_MEAN_DAYS)
   / Math.log(PA_MYTHIC_MIN_MEAN_DAYS / PA_MYTHIC_MAX_MEAN_DAYS);
-export const PA_MYTHIC_COOLDOWN_MS = 17 * 60 * 60 * 1000;
+// Owner 2026-12-15: no cooldown after a Mythic (was 17 h). Kept as an export so the claim code is unchanged.
+export const PA_MYTHIC_COOLDOWN_MS = 0;
+// Owner 2026-12-15: past Fortune ~204 (5 days) the mean keeps falling, evenly on a log scale, down to
+// 1 day at Fortune 600; above 600 it stays at 1 day. Everything up to ~204 is unchanged.
+export const PA_MYTHIC_TOP_FORTUNE = 600;
+export const PA_MYTHIC_TOP_MEAN_DAYS = 1;
 const PA_MYTHIC_UNLOCKS: Record<string, { rod?: string; transport?: string }> = {
   pond: {}, river: { rod:'river_rod', transport:'waders' }, lake: { rod:'lake_rod', transport:'rowing_boat' },
   bay: { rod:'bay_rod', transport:'speedboat' }, sea: { rod:'sea_rod', transport:'fishing_vessel' },
@@ -106,7 +111,12 @@ export function paFortune(save: any): number {
   return Math.max(Math.max(0, Math.round(Number(save?.highestFortune)||0)), paFortuneRaw(save));
 }
 export function paMythicMeanDays(fortune: number): number {
-  const normalized = Math.max(0, Math.min(PA_MYTHIC_MAX_FORTUNE, Number(fortune) || 0)) / PA_MYTHIC_CURVE_FORTUNE;
+  const f = Math.max(0, Number(fortune) || 0);
+  if (f > PA_MYTHIC_MAX_FORTUNE) {
+    const t = Math.min(1, (f - PA_MYTHIC_MAX_FORTUNE) / (PA_MYTHIC_TOP_FORTUNE - PA_MYTHIC_MAX_FORTUNE));
+    return PA_MYTHIC_FLOOR_MEAN_DAYS * Math.pow(PA_MYTHIC_TOP_MEAN_DAYS / PA_MYTHIC_FLOOR_MEAN_DAYS, t);
+  }
+  const normalized = f / PA_MYTHIC_CURVE_FORTUNE;
   return Math.max(PA_MYTHIC_FLOOR_MEAN_DAYS, PA_MYTHIC_MAX_MEAN_DAYS * Math.pow(PA_MYTHIC_MIN_MEAN_DAYS / PA_MYTHIC_MAX_MEAN_DAYS, normalized));
 }
 export function paMythicTarget(random = Math.random): number {
