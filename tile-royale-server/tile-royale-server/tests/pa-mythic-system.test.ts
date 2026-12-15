@@ -11,11 +11,11 @@ assert.ok(Math.abs(paMythicMeanDays(180) - 7) < 1e-12);
 assert.ok(Math.abs(paMythicMeanDays(90) - Math.sqrt(630)) < 1e-12);
 assert.ok(Math.abs(paMythicMeanDays(195) - 90 * Math.pow(7 / 90, 195 / 180)) < 1e-12);
 assert.ok(Math.abs(paMythicMeanDays(204) - 5) < 0.01); // 204 is just past the old 5-day floor (~203.7)
-// Owner 2026-12-15: past ~204 the mean keeps falling to 1 day at Fortune 600, then stays at 1 day.
+// Owner 2026-12-15: past ~204 the mean keeps falling to 1 day at Fortune 800, then stays at 1 day.
 assert.ok(Math.abs(paMythicMeanDays(PA_MYTHIC_MAX_FORTUNE) - 5) < 1e-9);
 assert.ok(paMythicMeanDays(345) < paMythicMeanDays(273) && paMythicMeanDays(273) < 5);
-assert.ok(paMythicMeanDays(500) > 1);
-assert.ok(Math.abs(paMythicMeanDays(600) - 1) < 1e-9);
+assert.ok(paMythicMeanDays(600) > 1);
+assert.ok(Math.abs(paMythicMeanDays(800) - 1) < 1e-9);
 assert.ok(Math.abs(paMythicMeanDays(999) - 1) < 1e-9);
 assert.ok(Math.abs(paMythicTarget(() => Math.exp(-2)) - 2) < 1e-12);
 assert.equal(paMythicPick('pond', {}, () => 0), 'my_pond_pondkeeper');

@@ -15,8 +15,8 @@ export const PA_MYTHIC_MAX_FORTUNE = PA_MYTHIC_CURVE_FORTUNE * Math.log(PA_MYTHI
 // Owner 2026-12-15: no cooldown after a Mythic (was 17 h). Kept as an export so the claim code is unchanged.
 export const PA_MYTHIC_COOLDOWN_MS = 0;
 // Owner 2026-12-15: past Fortune ~204 (5 days) the mean keeps falling, evenly on a log scale, down to
-// 1 day at Fortune 600; above 600 it stays at 1 day. Everything up to ~204 is unchanged.
-export const PA_MYTHIC_TOP_FORTUNE = 600;
+// 1 day at Fortune 800; above 800 it stays at 1 day. Everything up to ~204 is unchanged.
+export const PA_MYTHIC_TOP_FORTUNE = 800;
 export const PA_MYTHIC_TOP_MEAN_DAYS = 1;
 const PA_MYTHIC_UNLOCKS: Record<string, { rod?: string; transport?: string }> = {
   pond: {}, river: { rod:'river_rod', transport:'waders' }, lake: { rod:'lake_rod', transport:'rowing_boat' },
