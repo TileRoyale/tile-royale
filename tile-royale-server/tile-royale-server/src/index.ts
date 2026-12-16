@@ -4830,6 +4830,8 @@ const PA_REDEEM_CODES: Record<string, {
   'ADVENT3':         { diamonds: 250, harborItems: { patience_hourglass: 25 }, minBuild: 630, expires: '2026-12-19T21:59:59Z', desc: 'Happy 3rd Advent! 250 Diamonds + 25 Patience Hourglasses!' },
   // Riddle hunt 2 (owner 2026-12-06), same rules as GHOSTREEF: the first 10 players with at least 1 prestige get 10 Patience Hourglasses.
   'KRAKENFROST':     { harborItems: { patience_hourglass: 10 }, maxUses: 10, minPrestige: 1, minBuild: 630, desc: 'Riddle Hunt solved! You are one of the first 10 - 10 Patience Hourglasses!' },
+  // Owner 2026-12-16: everyone once, never expires.
+  'GOODLUCKALL':     { diamonds: 100, harborItems: { patience_hourglass: 10 }, minBuild: 630, desc: 'Good luck, angler! 100 Diamonds + 10 Patience Hourglasses!' },
 };
 
 // ── Angler's Canvas Bobber short share codes (2026-11-18) ────────────────────────────────
