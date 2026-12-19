@@ -905,7 +905,9 @@ export async function handleAdminPlayers(req: Request, res: Response): Promise<v
   const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
 
   const [rows, countRows] = await Promise.all([
-    query(`SELECT * FROM pa_player_progress ${where} ORDER BY ${sort} ${dir} LIMIT ${limit} OFFSET ${offset}`, params),
+    query(`SELECT p.*, (SELECT substring(d.save_json from '"playerName":"([^"]*)"') FROM pa_save_data d WHERE d.uid = p.player_id) AS player_name
+       FROM (SELECT * FROM pa_player_progress ${where} ORDER BY ${sort} ${dir} LIMIT ${limit} OFFSET ${offset}) p
+       ORDER BY ${sort} ${dir}`, params),
     query(`SELECT COUNT(*) AS total FROM pa_player_progress ${where}`, params),
   ]);
 
@@ -917,7 +919,7 @@ export async function handleAdminPlayerDetail(req: Request, res: Response): Prom
   if (!playerId) { res.status(400).json({ error: 'missing player_id' }); return; }
 
   const [progress, milestones, daily] = await Promise.all([
-    query('SELECT * FROM pa_player_progress WHERE player_id=$1', [playerId]),
+    query(`SELECT p.*, (SELECT substring(d.save_json from '"playerName":"([^"]*)"') FROM pa_save_data d WHERE d.uid = p.player_id) AS player_name FROM pa_player_progress p WHERE p.player_id=$1`, [playerId]),
     query('SELECT * FROM pa_player_milestones WHERE player_id=$1 ORDER BY reached_at ASC', [playerId]),
     query('SELECT * FROM pa_player_daily_progress WHERE player_id=$1 ORDER BY progress_date ASC', [playerId]),
   ]);
@@ -1431,6 +1433,7 @@ canvas{width:100%!important;height:120px!important}
         <thead>
           <tr>
             <th onclick="sortBy('player_id')">Player ID</th>
+            <th>Name</th>
             <th onclick="sortBy('last_seen')">Last Seen</th>
             <th onclick="sortBy('days_since_first_play')">Age</th>
             <th onclick="sortBy('total_play_time_seconds')">Play Time</th>
@@ -1798,6 +1801,7 @@ async function loadPlayers() {
     const tbody = document.getElementById('player-tbody');
     tbody.innerHTML = (d.rows||[]).map(r => \`<tr onclick="openDetail('\${H(r.player_id)}')">
       <td title="\${H(r.player_id)}">\${H((r.player_id||'').slice(0,16))}…</td>
+      <td>\${H(r.player_name||'—')}</td>
       <td>\${fmtDate(r.last_seen)}</td>
       <td>\${r.days_since_first_play!=null?r.days_since_first_play+'d':'—'}</td>
       <td>\${fmtSecs(r.total_play_time_seconds)}</td>
@@ -2119,7 +2123,7 @@ async function openDetail(playerId) {
     const milestoneHtml = (d.milestones||[]).map(m => \`<div class="milestone-item"><span class="key">\${H(m.milestone_key)}</span><span class="time">\${fmtDate(m.reached_at)} &nbsp; \${fmtSecs(m.play_time_seconds_at_reach)}</span><span style="color:#8b949e">\${H(m.app_version_at_reach||'')}</span></div>\`).join('');
     document.getElementById('detail-body').innerHTML = [
       section('Identity & Activity', {
-        'Player ID': p.player_id, 'Created': fmtDate(p.created_at), 'Last Seen': fmtDate(p.last_seen),
+        'Player ID': p.player_id, 'Name': p.player_name || '—', 'Created': fmtDate(p.created_at), 'Last Seen': fmtDate(p.last_seen),
         'Days Since First Play': p.days_since_first_play, 'Total Play Time': fmtSecs(p.total_play_time_seconds),
         'Sessions': p.session_count, 'Last Session': fmtSecs(p.last_session_duration_seconds),
         'Platform': p.platform, 'App Version': p.app_version, 'Build': p.build_number,
