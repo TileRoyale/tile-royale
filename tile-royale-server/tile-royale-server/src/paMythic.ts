@@ -167,10 +167,18 @@ export function paCcFindMeanHours(rate: number, fortune: number): number {
   const f = Number(fortune) || 0;
   return Math.max(1, 24 * Math.sqrt(PA_CC_FIND_REF_RATE / r) * Math.pow(3, (324 - f) / 140));
 }
-export function paCcMythicMeanMs(save: any, fortune: number): number {
-  const rate = Number(save?.corruption?.rate);
-  if (Number.isFinite(rate) && rate > 0) return paCcFindMeanHours(Math.min(rate, 1e30), fortune) * 3600000;
-  return paCcMythicMeanDays(fortune) * 86400000;
+// Owner 2026-12-21: Corrupted Mythics depend on Fortune only, no longer on catch/s. One find takes on
+// average 24 h of eligible Patch time at Fortune 360 (Jaku 354 and Rakados 351 then get about one a day
+// with their Ancient Signals bonus), x3 shorter per +140 Fortune and x3 longer per -140, never under 1 h.
+// The Corrupted Legendary (client ccFindMeanHoursFor, paCcFindMeanHours above) is unchanged.
+export const PA_CC_MYTHIC_REF_HOURS = 24;
+export const PA_CC_MYTHIC_REF_FORTUNE = 360;
+export function paCcMythicMeanHours(fortune: number): number {
+  const f = Number(fortune) || 0;
+  return Math.max(1, PA_CC_MYTHIC_REF_HOURS * Math.pow(3, (PA_CC_MYTHIC_REF_FORTUNE - f) / 140));
+}
+export function paCcMythicMeanMs(_save: any, fortune: number): number {
+  return paCcMythicMeanHours(fortune) * 3600000;
 }
 // The part of a save that decides where automation catches (client ccFindsAutoZones + ccRouteList).
 export interface PaCcRouteCfg {

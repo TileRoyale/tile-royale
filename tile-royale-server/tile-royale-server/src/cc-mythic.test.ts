@@ -1,6 +1,6 @@
 // Corrupted Mythic server rules (audit 2026-12-06). Run: npx ts-node src/cc-mythic.test.ts
 import assert from 'assert';
-import { paCcFindMeanHours, paCcMythicMeanMs, paCcMythicMeanDays, paCcMythicEligible, paCcMythicEligibleCfg, paCcMythicRouteCfg, paCcMythicClaim, paCcMythicRoutePeriods, paCcMythicEligibleRoutes, paCcLureWindows, paCcMythicSettledAt } from './paMythic';
+import { paCcFindMeanHours, paCcMythicMeanHours, paCcMythicMeanMs, paCcMythicMeanDays, paCcMythicEligible, paCcMythicEligibleCfg, paCcMythicRouteCfg, paCcMythicClaim, paCcMythicRoutePeriods, paCcMythicEligibleRoutes, paCcLureWindows, paCcMythicSettledAt } from './paMythic';
 
 const H = 3600000;
 const t0 = Date.UTC(2026, 11, 6, 0);
@@ -256,8 +256,19 @@ function save(o: any = {}) {
   near(paCcFindMeanHours(25e12, 324), 48);
   near(paCcFindMeanHours(100e12, 184), 72);
   near(paCcFindMeanHours(1e30, 600), 1);
-  near(paCcMythicMeanMs({ corruption: { rate: 100e12 } }, 324), 24 * H);
-  near(paCcMythicMeanMs({}, 320), paCcMythicMeanDays(320) * 86400000); // older save without catch/s
+}
+// Corrupted Mythic find time (owner 2026-12-21): Fortune only, 24 h at Fortune 360, x3 per 140 Fortune.
+{
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, a + ' != ' + b);
+  near(paCcMythicMeanHours(360), 24);
+  near(paCcMythicMeanHours(220), 72);
+  near(paCcMythicMeanHours(500), 8);
+  near(paCcMythicMeanHours(2000), 1);
+  near(paCcMythicMeanMs({ corruption: { rate: 1e18 } }, 360), 24 * H); // catch/s no longer matters
+  near(paCcMythicMeanMs({}, 360), 24 * H);
+  const perDay = (fortune: number, signals: number) => 24 * signals / paCcMythicMeanHours(fortune);
+  assert.ok(Math.abs(perDay(354, 1.05) - 1) < 0.05, 'Jaku about 1 a day: ' + perDay(354, 1.05));
+  assert.ok(Math.abs(perDay(351, 1.10) - 1) < 0.05, 'Rakados about 1 a day: ' + perDay(351, 1.10));
 }
 console.log('cc-mythic server rules: ok');
 })().catch(e => { console.error(e); process.exit(1); });
