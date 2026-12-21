@@ -2337,6 +2337,7 @@ async function validatePASave(prev: any, next: any, uid: string): Promise<{ ok: 
   const NC_FIELDS: Record<string, string> = {
     removeAds:         'remove_ads',
     autoSellPermanent: 'permanent_autoseller',
+    expeditionManagerIAP: 'permanent_expedition_manager',
     devSupportOwned:   'dev_support_package',
     devSupportOwned2:  'dev_support_package_2',
   };
@@ -5190,6 +5191,7 @@ const PA_PRODUCT_CATALOG: Record<string, { type: 'consumable' | 'non_consumable'
   vault:                 { type: 'consumable',     diamonds: 2500, grant: { diamonds: 2500 } },
   remove_ads:            { type: 'non_consumable',              grant: { removeAds: true } },
   permanent_autoseller:  { type: 'non_consumable',              grant: { permanentAutoSell: true } },
+  permanent_expedition_manager: { type: 'non_consumable', grant: { permanentManager: true } },
   dev_support_package:   { type: 'non_consumable',              grant: { devSupport: true } },
   dev_support_package_2: { type: 'non_consumable',              grant: { devSupport2: true } },
   dev_support_mini:      { type: 'consumable',                  grant: { devSupportMini: 2 } },
