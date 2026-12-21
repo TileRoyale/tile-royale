@@ -4723,6 +4723,7 @@ const PA_REDEEM_CODES: Record<string, {
   krakenTest?: string;
   krakenEnd?: boolean; // ends the player's active boss encounter (client Build 689+)
   xmasTester?: boolean; // X-mas Event test access until 1.02.2027, no rewards (client Build 694+)
+  nbTester?: boolean;   // New Beginnings (January Event Island) test access until 11.01.2027, no rewards (client Build 784+)
   aciPractice?: boolean;
   // Harbor Crate items by loot id, e.g. { patience_hourglass: 5 }. Clients older than minBuild cannot
   // apply them, so such codes should always set minBuild.
@@ -4836,6 +4837,8 @@ const PA_REDEEM_CODES: Record<string, {
   // 3rd Advent (owner 2026-12-13): once per player, active until end of 19.12 Estonian time (eve of the 4th Advent).
   'ADVENT3':         { diamonds: 250, harborItems: { patience_hourglass: 25 }, minBuild: 630, expires: '2026-12-19T21:59:59Z', desc: 'Happy 3rd Advent! 250 Diamonds + 25 Patience Hourglasses!' },
   // 4th Advent (owner 2026-12-20): once per player, active until end of 26.12 Estonian time.
+  // Internal testers (owner 2026-12-21): New Beginnings test access, no rewards, own test leaderboard.
+  'NBTEST':          { nbTester: true, multiUse: true, minBuild: 784, desc: 'New Beginnings Event test access (no rewards)' },
   'ADVENT4':         { diamonds: 300, harborItems: { patience_hourglass: 25 }, minBuild: 630, expires: '2026-12-26T21:59:59Z', desc: 'Happy 4th Advent! 300 Diamonds + 25 Patience Hourglasses!' },
   // Riddle hunt 2 (owner 2026-12-06), same rules as GHOSTREEF: the first 10 players with at least 1 prestige get 10 Patience Hourglasses.
   'KRAKENFROST':     { harborItems: { patience_hourglass: 10 }, maxUses: 10, minPrestige: 1, minBuild: 630, desc: 'Riddle Hunt solved! You are one of the first 10 - 10 Patience Hourglasses!' },
@@ -4991,6 +4994,7 @@ app.post("/pa/redeem", express.json(), async (req, res) => {
     if (entry.krakenTest             != null) reward.krakenTest             = entry.krakenTest;
     if (entry.krakenEnd              != null) reward.krakenEnd              = entry.krakenEnd;
     if (entry.xmasTester             != null) reward.xmasTester             = entry.xmasTester;
+    if (entry.nbTester               != null) reward.nbTester               = entry.nbTester;
     if (entry.aciPractice            != null) reward.aciPractice            = entry.aciPractice;
     if (entry.harborItems            != null) reward.harborItems            = entry.harborItems;
     if (entry.depthlightCores        != null) reward.depthlightCores        = entry.depthlightCores;
