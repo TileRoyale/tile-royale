@@ -110,7 +110,14 @@ export function paFortuneRaw(save: any): number {
 export function paFortune(save: any): number {
   return Math.max(Math.max(0, Math.round(Number(save?.highestFortune)||0)), paFortuneRaw(save));
 }
+// Owner 2026-12-21: the whole curve below is scaled so Fortune 284 (Radz) gives one Mythic per 3 days;
+// its shape is unchanged (every Fortune gets the same factor, about x0.74).
+export const PA_MYTHIC_REF_FORTUNE = 284;
+export const PA_MYTHIC_REF_MEAN_DAYS = 3;
 export function paMythicMeanDays(fortune: number): number {
+  return paMythicCurveDays(fortune) * PA_MYTHIC_REF_MEAN_DAYS / paMythicCurveDays(PA_MYTHIC_REF_FORTUNE);
+}
+function paMythicCurveDays(fortune: number): number {
   const f = Math.max(0, Number(fortune) || 0);
   if (f > PA_MYTHIC_MAX_FORTUNE) {
     const t = Math.min(1, (f - PA_MYTHIC_MAX_FORTUNE) / (PA_MYTHIC_TOP_FORTUNE - PA_MYTHIC_MAX_FORTUNE));
@@ -168,11 +175,11 @@ export function paCcFindMeanHours(rate: number, fortune: number): number {
   return Math.max(1, 24 * Math.sqrt(PA_CC_FIND_REF_RATE / r) * Math.pow(3, (324 - f) / 140));
 }
 // Owner 2026-12-21: Corrupted Mythics depend on Fortune only, no longer on catch/s. One find takes on
-// average 24 h of eligible Patch time at Fortune 360 (Jaku 354 and Rakados 351 then get about one a day
-// with their Ancient Signals bonus), x3 shorter per +140 Fortune and x3 longer per -140, never under 1 h.
+// average 72 h of eligible Patch time at Fortune 284 (Radz: one per 3 days with Patches all day),
+// x3 shorter per +140 Fortune and x3 longer per -140, never under 1 h.
 // The Corrupted Legendary (client ccFindMeanHoursFor, paCcFindMeanHours above) is unchanged.
-export const PA_CC_MYTHIC_REF_HOURS = 24;
-export const PA_CC_MYTHIC_REF_FORTUNE = 360;
+export const PA_CC_MYTHIC_REF_HOURS = 72;
+export const PA_CC_MYTHIC_REF_FORTUNE = 284;
 export function paCcMythicMeanHours(fortune: number): number {
   const f = Number(fortune) || 0;
   return Math.max(1, PA_CC_MYTHIC_REF_HOURS * Math.pow(3, (PA_CC_MYTHIC_REF_FORTUNE - f) / 140));
