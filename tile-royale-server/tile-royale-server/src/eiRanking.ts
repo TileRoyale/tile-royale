@@ -37,9 +37,11 @@ export const EI_EVENT_WINDOWS: Record<string, { start: number; end: number; noRe
   christmas_event_island: { start: Date.parse('2026-12-07T08:00:00Z'), end: Date.parse('2026-12-14T08:00:00Z') },
   // X-mas Event test version (redeem code XMASTEST, until 1.02.2027 EET): its own board, no rewards.
   christmas_event_island_test: { start: Date.parse('2026-11-27T00:00:00Z'), end: Date.parse('2026-11-29T12:00:00Z'), noRewards: true }, // tester period ended 2026-11-29
+  // Real New Beginnings Event (owner 2026-12-21): 4.01.2027 10:00 Estonian time, 7 days.
+  new_beginnings_island: { start: Date.parse('2027-01-04T08:00:00Z'), end: Date.parse('2027-01-11T08:00:00Z') },
   // New Beginnings test version (redeem code NBTEST, owner 2026-12-21): its own board, no rewards, until the
-  // planned event start. The real event gets its own 'new_beginnings_island' window with the final dates.
-  new_beginnings_island_test: { start: Date.parse('2026-12-21T00:00:00Z'), end: Date.parse('2027-01-11T08:00:00Z'), noRewards: true },
+  // real event starts.
+  new_beginnings_island_test: { start: Date.parse('2026-12-21T00:00:00Z'), end: Date.parse('2027-01-04T08:00:00Z'), noRewards: true },
 };
 
 // A score sent a few minutes after the end (slow network, last tick) still counts.
