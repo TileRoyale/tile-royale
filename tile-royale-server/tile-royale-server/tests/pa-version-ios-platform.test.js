@@ -55,6 +55,14 @@ const constsSrc =
 
 const handlerSrc = extractVersionHandlerSrc();
 
+// The expected versions are read from the source, so a release that only moves a version
+// number never makes this file stale.
+const constValue = (name) => /"([^"]*)"/.exec(extractConst(name))[1];
+const ANDROID_MIN = constValue('PA_MIN_CLIENT_VERSION');
+const ANDROID_LATEST = constValue('PA_LATEST_VERSION');
+const IOS_MIN = constValue('PA_IOS_MIN_CLIENT_VERSION');
+const IOS_LATEST = constValue('PA_IOS_LATEST_VERSION');
+
 function makeHandler(announcement) {
   const sandbox = { PA_ANNOUNCEMENT: announcement !== undefined ? announcement : null, console };
   const context = vm.createContext(sandbox);
@@ -81,41 +89,41 @@ console.log('/pa/version platform-specific tests:');
 test('no platform query param -> returns the Android/web min+latest pair', () => {
   const handler = makeHandler();
   const body = handler({});
-  assert.strictEqual(body.minClientVersion, 'v0.1.5');
-  assert.strictEqual(body.latestVersion, 'v1.0.8.2');
+  assert.strictEqual(body.minClientVersion, ANDROID_MIN);
+  assert.strictEqual(body.latestVersion, ANDROID_LATEST);
 });
 
 test('legacy iOS origin without platform query -> temporarily disables the soft update version', () => {
   const handler = makeHandler();
   const body = handler({}, 'capacitor://localhost');
-  assert.strictEqual(body.minClientVersion, 'v1.0');
+  assert.strictEqual(body.minClientVersion, IOS_MIN);
   assert.strictEqual(body.latestVersion, null);
 });
 
 test('Android Capacitor origin without platform query -> keeps Android/web versions', () => {
   const handler = makeHandler();
   const body = handler({}, 'https://localhost');
-  assert.strictEqual(body.latestVersion, 'v1.0.8.2');
+  assert.strictEqual(body.latestVersion, ANDROID_LATEST);
 });
 
 test('platform=ios -> returns the iOS-specific min+latest pair, never the Android one', () => {
   const handler = makeHandler();
   const body = handler({ platform: 'ios' });
-  assert.strictEqual(body.minClientVersion, 'v1.0');
-  assert.strictEqual(body.latestVersion, 'v1.0.9');
-  assert.notStrictEqual(body.latestVersion, 'v1.0.8.0', 'must not leak the Android latest value onto iOS');
+  assert.strictEqual(body.minClientVersion, IOS_MIN);
+  assert.strictEqual(body.latestVersion, IOS_LATEST);
+  assert.notStrictEqual(body.latestVersion, ANDROID_LATEST, 'must not leak the Android latest value onto iOS');
 });
 
 test('platform=IOS (case-insensitive) -> still resolves to the iOS pair', () => {
   const handler = makeHandler();
   const body = handler({ platform: 'IOS' });
-  assert.strictEqual(body.latestVersion, 'v1.0.9');
+  assert.strictEqual(body.latestVersion, IOS_LATEST);
 });
 
 test('platform=android (explicit, non-ios) -> falls back to the Android pair, same as omitted', () => {
   const handler = makeHandler();
   const body = handler({ platform: 'android' });
-  assert.strictEqual(body.latestVersion, 'v1.0.8.2');
+  assert.strictEqual(body.latestVersion, ANDROID_LATEST);
 });
 
 test('announcement (when set) is included identically on both platforms', () => {
