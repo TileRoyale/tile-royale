@@ -4844,6 +4844,8 @@ const PA_REDEEM_CODES: Record<string, {
   'KRAKENFROST':     { harborItems: { patience_hourglass: 10 }, maxUses: 10, minPrestige: 1, minBuild: 630, desc: 'Riddle Hunt solved! You are one of the first 10 - 10 Patience Hourglasses!' },
   // Owner 2026-12-16: everyone once, never expires.
   'GOODLUCKALL':     { diamonds: 100, harborItems: { patience_hourglass: 10 }, minBuild: 630, desc: 'Good luck, angler! 100 Diamonds + 10 Patience Hourglasses!' },
+  // Christmas (owner 2026-12-25): the 4th Advent reward + 2 Messages in a Bottle, once per player, active until end of 31.12 Estonian time.
+  'MERRYXMAS':       { diamonds: 300, harborItems: { patience_hourglass: 25 }, messageBottles: 2, minBuild: 630, expires: '2026-12-31T21:59:59Z', desc: 'Merry Christmas! 300 Diamonds + 25 Patience Hourglasses + 2 Messages in a Bottle!' },
 };
 
 // ── Angler's Canvas Bobber short share codes (2026-11-18) ────────────────────────────────
