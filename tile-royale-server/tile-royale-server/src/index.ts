@@ -27,6 +27,7 @@ import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbSta
   ACI_MONTHLY_BEST_DAYS, ACI_MONTHLY_DIAMONDS, syncAciCooldownsForRange, getAciMonthlyStandings,
   isAciMonthFinalized, finalizeAciMonth, getAciMonthlyWinners, getAciMonthlyUnackedGrants, ackAciMonthlyGrant } from "./db";
 import * as firebaseAdmin from "firebase-admin";
+import { actBoard, actSubmit } from "./paAciTest";
 import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicMeanMs, paCcMythicClaim, paCcMythicNormCfg, paCcMythicRoutePeriods, paCcMythicEligibleRoutes, paCcMythicSettledAt } from "./paMythic";
 import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPendingZone, paMythicPick, paMythicTarget } from "./paMythic";
 import { publishCanvasBobber, lookupCanvasBobber, canvasLookupAllowed } from "./paCanvasBobber";
@@ -4865,6 +4866,16 @@ app.get('/pa/canvas-bobber/:shareCode', verifyPAToken, async (req, res) => {
   const r = await lookupCanvasBobber(query, req.params.shareCode);
   if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
   res.json({ ok: true, designData: r.designData });
+});
+
+// Test island ACITEST: results of the real players, own table, no rewards (src/paAciTest.ts).
+app.get('/pa/acitest/board', verifyPAToken, async (req, res) => {
+  const r = await actBoard(query, res.locals.paUid as string, req.query.day);
+  res.status(r.ok ? 200 : r.status).json(r);
+});
+app.post('/pa/acitest/result', verifyPAToken, express.json({ limit: '2kb' }), async (req, res) => {
+  const r = await actSubmit(query, res.locals.paUid as string, req.body);
+  res.status(r.ok ? 200 : r.status).json(r);
 });
 
 app.post("/pa/redeem", express.json(), async (req, res) => {
