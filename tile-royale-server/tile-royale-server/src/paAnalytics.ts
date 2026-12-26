@@ -1567,6 +1567,28 @@ canvas{width:100%!important;height:120px!important}
         </tbody></table>
       </div>
 
+      <!-- Seasonal offer: saved on its own, so none of the other settings on this page change -->
+      <div class="section-block">
+        <div class="section-title">Seasonal Offer: Frozen Pearl Hives</div>
+        <div style="font-size:11px;color:#8b949e;padding:0 10px 10px">
+          Shows or hides the three Frozen Pearl Hives in the Diamond Store. No new build is needed.
+          Players see the change the next time they open the store. The offer also closes by itself at the end time.
+        </div>
+        <table style="width:100%"><tbody>
+          <tr><td style="color:#8b949e;width:240px;padding:6px 10px">Now</td>
+              <td id="season-state" style="font-weight:600">Loading…</td></tr>
+          <tr><td style="color:#8b949e;padding:6px 10px">Start (blank = right now)</td>
+              <td><input type="datetime-local" id="season-start" style="width:200px"></td></tr>
+          <tr><td style="color:#8b949e;padding:6px 10px">End (blank = 7 days)</td>
+              <td><input type="datetime-local" id="season-end" style="width:200px"></td></tr>
+        </tbody></table>
+        <div id="season-status" style="margin:10px 10px 0;display:none;padding:8px 12px;border-radius:6px;font-size:12px"></div>
+        <div style="padding:10px">
+          <button class="btn-primary" onclick="saveSeasonOffer(true)" style="padding:8px 18px;font-size:13px">Show</button>
+          <button onclick="saveSeasonOffer(false)" style="margin-left:8px;padding:8px 18px;font-size:13px">Hide now</button>
+        </div>
+      </div>
+
       <!-- Anti-autoclicker drop limits -->
       <div class="section-block">
         <div class="section-title">Anti-Autoclicker Drop Limits <span style="font-size:11px;color:#8b949e;font-weight:400">(daily max fields: 0 = unlimited)</span></div>
@@ -2423,6 +2445,7 @@ async function loadConfig() {
     document.getElementById('cfg-motdType').value      = cfg.motdType || 'info';
     document.getElementById('cfg-seagullBase').value   = cfg.seagullBaitBaseCost ?? 10000;
     document.getElementById('cfg-costScale').value     = cfg.costScaleMult ?? 1.22;
+    _seasonFill(cfg.frozenHiveSeason);
     document.getElementById('cfg-geodeChance').value        = cfg.geodeChance        ?? (1/500);
     document.getElementById('cfg-geodeMaxHeld').value       = cfg.geodeMaxHeld       ?? 1;
     document.getElementById('cfg-geodeDailyMax').value      = cfg.geodeDailyMax      ?? 0;
@@ -2442,6 +2465,51 @@ async function loadConfig() {
     _cfgStatus('Config loaded.', true);
     setTimeout(() => { const e=document.getElementById('cfg-status'); if(e) e.style.display='none'; }, 2000);
   } catch(e) { _cfgStatus('Failed to load config: ' + e.message, false); }
+}
+
+// Seasonal offer of the Frozen Pearl Hives (remote config key frozenHiveSeason: { startsAt, endsAt } in ms).
+function _seasonLocal(ms) {
+  const d = new Date(ms), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function _seasonFill(season) {
+  const now = Date.now(), start = Number(season && season.startsAt) || 0, end = Number(season && season.endsAt) || 0;
+  const state = document.getElementById('season-state'), text = ms => _seasonLocal(ms).replace('T', ' ');
+  const open = start > 0 && now >= start && now < end, later = start > now && end > start;
+  state.textContent = open ? 'VISIBLE in the store until ' + text(end)
+    : later ? 'Hidden, opens ' + text(start) + ' and closes ' + text(end) : 'Hidden';
+  state.style.color = open ? '#3fb950' : later ? '#d29922' : '#8b949e';
+  document.getElementById('season-start').value = open || later ? _seasonLocal(start) : '';
+  document.getElementById('season-end').value   = open || later ? _seasonLocal(end) : '';
+}
+
+function _seasonStatus(msg, ok) {
+  const el = document.getElementById('season-status');
+  el.textContent = msg;
+  el.style.display = 'block';
+  el.style.background = ok ? '#1a3a1a' : '#3a1a1a';
+  el.style.color = ok ? '#3fb950' : '#fc8181';
+  el.style.border = '1px solid ' + (ok ? '#3fb950' : '#fc8181');
+}
+
+async function saveSeasonOffer(show) {
+  let season = null;
+  if (show) {
+    const from = document.getElementById('season-start').value, until = document.getElementById('season-end').value;
+    const startsAt = from ? new Date(from).getTime() : Date.now();
+    const endsAt = until ? new Date(until).getTime() : startsAt + 7 * 86400000;
+    if (!(startsAt > 0) || !(endsAt > startsAt) || endsAt <= Date.now()) return _seasonStatus('The end must be later than the start and later than now. Nothing was saved.', false);
+    season = { startsAt, endsAt };
+  }
+  try {
+    const res = await fetch('/admin/pa/config', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ frozenHiveSeason: season })
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    _seasonFill((await res.json()).config.frozenHiveSeason);
+    _seasonStatus(show ? 'Saved.' : 'Saved. The offer is hidden.', true);
+  } catch(e) { _seasonStatus('Save failed: ' + e.message, false); }
 }
 
 async function saveConfig() {

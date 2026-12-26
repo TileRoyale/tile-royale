@@ -32,6 +32,7 @@ import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicM
 import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicCanClaim, paMythicResolvePendingZone, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPick, paMythicTarget } from "./paMythic";
 import { publishCanvasBobber, lookupCanvasBobber, canvasLookupAllowed } from "./paCanvasBobber";
 import { getAciRewardBracket } from "./aciRanking";
+import { paCorrectionsHaveHives, paMergeHiveCorrections, paRedeemMinBuild, paSplitHiveCorrections, PA_FROZEN_HIVE_MIN_BUILD } from "./paFrozenHive";
 import { eiLbPercentile, eiLbReward, eiCanSubmit, eiCanClaim, EI_EVENT_WINDOWS } from "./eiRanking";
 import { readFileSync } from "fs";
 import path from "path";
@@ -2522,7 +2523,18 @@ app.get("/pa/load/:uid", verifyPAToken, async (req, res) => {
   const read = await readPASave(uid);
   if (!read.ok) return res.status(503).json({ ok: false, error: "db_unavailable" });
   const data = read.save;
-  const corrections = await popPACorrections(uid); // one-shot admin override; null if none pending
+  let corrections = await popPACorrections(uid); // one-shot admin override; null if none pending
+  if (corrections && paCorrectionsHaveHives(corrections)) {
+    // A game older than the Frozen Pearl Hives would drop them: they wait here until the player has updated.
+    const seen = await query(`SELECT build_number FROM pa_player_progress WHERE player_id = $1`, [uid]);
+    const build = Number(seen?.[0]?.build_number) || 0; // 0 = not known: delivered as always
+    if (build > 0 && build < PA_FROZEN_HIVE_MIN_BUILD) {
+      const { now, held } = paSplitHiveCorrections(corrections);
+      const pending = await peekPACorrections(uid);
+      if (await setPACorrections(uid, paMergeHiveCorrections(pending?.corrections || null, held))) corrections = now;
+      else console.error('[corrections] held Frozen Pearl Hives could not be stored', uid, JSON.stringify(held));
+    }
+  }
   if (!data) return res.json({ ok: true, save: null, revision: 0, ...(corrections ? { corrections } : {}) });
   res.json({ ok: true, save: JSON.parse(data.saveJson), revision: data.revision, updatedAt: data.updatedAt, ...(corrections ? { corrections } : {}) });
 });
@@ -3025,6 +3037,8 @@ const PA_CONFIG_DEFAULTS: Record<string, unknown> = {
   communityEvent:            null,  // active community event config or null
   // Array of { productId, discountPct, until } — shown as badge in store; null = no sale
   saleConfig:                null,
+  // Seasonal offer of the Frozen Pearl Hives: { startsAt, endsAt } in ms; null = not on sale
+  frozenHiveSeason:          null,
   // Anti-autoclicker drop tuning (geode / trophy fish / message-in-a-bottle).
   // 0 or null for a "DailyMax" field means unlimited (no daily cap enforced).
   geodeChance:               1/500,    // per-cast drop chance in Maelstrom cavern zones
@@ -4728,7 +4742,8 @@ const PA_REDEEM_CODES: Record<string, {
   nbTester?: boolean;   // New Beginnings (January Event Island) test access until 11.01.2027, no rewards (client Build 784+)
   aciPractice?: boolean;
   // Harbor Crate items by loot id, e.g. { patience_hourglass: 5 }. Clients older than minBuild cannot
-  // apply them, so such codes should always set minBuild.
+  // apply them, so such codes should always set minBuild. Frozen Pearl Hives (frozen_hive_epic /
+  // frozen_hive_legendary / frozen_hive_mythic) ask for Build 794 by themselves (paFrozenHive.ts).
   harborItems?: Record<string, number>;
   // Lowest client BUILD_NUMBER allowed to redeem; older clients get update_required and the code is NOT consumed.
   minBuild?: number;
@@ -4912,7 +4927,8 @@ app.post("/pa/redeem", express.json(), async (req, res) => {
     return res.json({ ok: false, error: 'invalid_code' });
   if (entry.expires && new Date() > new Date(entry.expires))
     return res.json({ ok: false, error: 'expired' });
-  if (entry.minBuild != null && !(Number(req.body.build) >= entry.minBuild))
+  const minBuild = paRedeemMinBuild(entry);
+  if (minBuild != null && !(Number(req.body.build) >= minBuild))
     return res.json({ ok: false, error: 'update_required' });
   // targetUid: code is locked to a specific player — others see invalid_code
   if (entry.targetUid && entry.targetUid !== uid)
@@ -5220,6 +5236,11 @@ const PA_PRODUCT_CATALOG: Record<string, { type: 'consumable' | 'non_consumable'
   patience_hourglass_3:  { type: 'consumable',                  grant: { patienceHourglasses: 3 } },
   patience_hourglass_10: { type: 'consumable',                  grant: { patienceHourglasses: 10 } },
   patience_hourglass_20: { type: 'consumable',                  grant: { patienceHourglasses: 20 } },
+  // Frozen Pearl Hives: offered only while the remote config frozenHiveSeason is open. A paid purchase is
+  // always granted, also when the season ends between the payment and this call.
+  frozen_hive_epic:      { type: 'consumable',                  grant: { frozenHiveEpic: 1 } },
+  frozen_hive_legendary: { type: 'consumable',                  grant: { frozenHiveLegendary: 1 } },
+  frozen_hive_mythic:    { type: 'consumable',                  grant: { frozenHiveMythic: 1 } },
   prestige_pack:         { type: 'consumable',     diamonds: 100, grant: { diamonds: 100 } },
   'ei_event_reward':     { type: 'consumable',                  grant: { eiAllTiersUnlocked: true } },
   time_skip_12:          { type: 'consumable',                  grant: { autoIncomePackages: 12 } },
@@ -5452,6 +5473,15 @@ function _reverseGrant(save: any, grant: any): { modified: boolean; desc: string
       if (save.equippedBobberCosmetic === 'bc_cash') save.equippedBobberCosmetic = 'bc_basic';
     }
     parts.push('revoked bc_cash bobber');
+  }
+  // Frozen Pearl Hives: the unopened ones are taken back.
+  const inventory = save.harborCrate?.inventory;
+  for (const [key, id] of [['frozenHiveEpic', 'frozen_hive_epic'], ['frozenHiveLegendary', 'frozen_hive_legendary'], ['frozenHiveMythic', 'frozen_hive_mythic']]) {
+    const count = Math.max(0, Math.floor(Number(grant[key]) || 0));
+    const before = Math.max(0, Math.floor(Number(inventory?.[id]) || 0));
+    if (!count || !before) continue;
+    inventory[id] = Math.max(0, before - count);
+    parts.push(`${id} ${before}→${inventory[id]}`);
   }
   // autoIncomePackages and one-time event items are consumed on grant — not reversible
   return { modified: parts.length > 0, desc: parts.join(', ') || 'nothing reversible' };
