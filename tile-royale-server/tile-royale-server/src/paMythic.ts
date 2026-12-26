@@ -3,6 +3,13 @@ export const PA_MYTHIC_ZONES: Record<string, string[]> = {
   lake: ['my_lake_beast', 'my_lake_bell'], bay: ['my_bay_seahorse', 'my_bay_figurehead'],
   sea: ['my_sea_kraken', 'my_sea_buoy'], ocean: ['my_ocean_remora', 'my_ocean_message'],
   trench: ['my_trench_matriarch', 'my_trench_smoker'],
+  // Abyss Descent zones (client mythic.js MYTHIC_ITEMS; owner 2026-12-26: they were missing here, so
+  // these 20 Mythics could never be found).
+  twilight_shelf: ['my_ts_shelfwalker', 'my_ts_bell'], midnight_reach: ['my_mr_siphonophore', 'my_mr_lastlight'],
+  sunless_grave: ['my_sg_lantern', 'my_sg_compass'], hadal_frontier: ['my_hf_firstborn', 'my_hf_eye'],
+  abyss_entrance: ['my_ae_mouth', 'my_ae_idol'], sunken_outskirts: ['my_so_watchman', 'my_so_accord'],
+  aqueduct_quarter: ['my_aq_floodwarden', 'my_aq_covenant'], archive_of_tides: ['my_at_keeper', 'my_at_revelation'],
+  temple_of_the_deep: ['my_td_hymn', 'my_td_crown'], abyss_gateway: ['my_ag_waits', 'my_ag_key'],
 };
 // Curve: 90 x (7/90)^(Fortune/180) (7 days at Fortune 180). Owner 2026-12-08: the curve continues past
 // 180 down to a 5-day floor, reached at Fortune ~204 (PA_MYTHIC_MAX_FORTUNE).
@@ -27,11 +34,36 @@ export function paMythicActiveZones(save: any): string[] {
   const rods = new Set(Array.isArray(save?.ownedRods) ? save.ownedRods : []);
   const transport = new Set(Array.isArray(save?.ownedTransport) ? save.ownedTransport : []);
   const requested = Array.isArray(save?.activeAutomationZones) ? save.activeAutomationZones : [];
-  return [...new Set(requested)].filter((zone): zone is string => {
-    if (typeof zone !== 'string' || !PA_MYTHIC_ZONES[zone]) return false;
-    const unlock = PA_MYTHIC_UNLOCKS[zone];
+  const openSeas = [...new Set(requested)].filter((zone): zone is string => {
+    const unlock = typeof zone === 'string' ? PA_MYTHIC_UNLOCKS[zone] : undefined;
+    if (!unlock) return false;
     return (!unlock.rod || rods.has(unlock.rod)) && (!unlock.transport || transport.has(unlock.transport));
   }).slice(0, 2);
+  return [...openSeas, ...paMythicActiveAbyssZones(save)];
+}
+// Abyss zones where the player's Submarines work: the separate Submarine pool (max 2), zones unlocked
+// in this run (abyssDescent.records is emptied by Prestige) and at least one Submarine owned.
+function paMythicActiveAbyssZones(save: any): string[] {
+  const owned: any[] = Array.isArray(save?.ownedAutomation) ? save.ownedAutomation : [];
+  if (!owned.some(o => o && PA_CC_SUBMARINES.has(o.id))) return [];
+  const requested = Array.isArray(save?.activeAbyssZones) ? save.activeAbyssZones : [];
+  const records = save?.abyssDescent?.records || {};
+  return [...new Set(requested)].filter((zone): zone is string =>
+    typeof zone === 'string' && PA_CC_MYTHIC_ABYSS.includes(zone) && Object.prototype.hasOwnProperty.call(records, zone)).slice(0, 2);
+}
+// The zone of a waiting find. A find of an Abyss zone the Submarines have left (Prestige closes the
+// whole Abyss for days) moves to a zone that is active now, so it never holds up the next Mythics.
+export function paMythicResolvePendingZone(pendingZone: string | null, previousZones: string[], activeZones: string[], random = Math.random): string | null {
+  if (!pendingZone) return paMythicPendingZone(previousZones, random);
+  if (PA_CC_MYTHIC_ABYSS.includes(pendingZone) && !activeZones.includes(pendingZone) && activeZones.length) {
+    return paMythicPendingZone(activeZones, random);
+  }
+  return pendingZone;
+}
+// Automation catches in every active zone at once, but the client asks in the name of the first one
+// (15 s between requests), so a catch in any active zone brings in the find of another active zone.
+export function paMythicCanClaim(zone: string, pendingZone: string | null, activeZones: string[]): boolean {
+  return !!pendingZone && activeZones.includes(pendingZone) && activeZones.includes(zone);
 }
 export function paMythicAncientSignalsMult(save: any): number {
   const level = Math.max(0, Math.min(100, Math.floor(Number(save?.city?.research?.signals) || 0)));

@@ -140,7 +140,7 @@ function makeFakeDb(initialRows: Record<string, { revision: number; saveJson: st
 }
 
 function makeSavePASaveConditional(queryImpl) {
-  const sandbox = { pool: {}, dbAvailable: true, query: queryImpl, console: { error() {} } };
+  const sandbox = { pool: {}, dbAvailable: true, query: queryImpl, console: { error() {} }, _rememberPASaveText() {} };
   const context = vm.createContext(sandbox);
   const fnSrc = `(async function savePASaveConditional(uid, saveJson, expectedRevision) {\n${bodySrc}\n})`;
   return vm.runInContext(fnSrc, context, { filename: 'savePASaveConditional.js' });

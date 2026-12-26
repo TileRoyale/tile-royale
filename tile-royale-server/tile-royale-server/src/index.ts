@@ -29,7 +29,7 @@ import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbSta
 import * as firebaseAdmin from "firebase-admin";
 import { actBoard, actSubmit } from "./paAciTest";
 import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicMeanMs, paCcMythicClaim, paCcMythicNormCfg, paCcMythicRoutePeriods, paCcMythicEligibleRoutes, paCcMythicSettledAt } from "./paMythic";
-import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPendingZone, paMythicPick, paMythicTarget } from "./paMythic";
+import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicCanClaim, paMythicResolvePendingZone, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPick, paMythicTarget } from "./paMythic";
 import { publishCanvasBobber, lookupCanvasBobber, canvasLookupAllowed } from "./paCanvasBobber";
 import { getAciRewardBracket } from "./aciRanking";
 import { eiLbPercentile, eiLbReward, eiCanSubmit, eiCanClaim, EI_EVENT_WINDOWS } from "./eiRanking";
@@ -2541,9 +2541,10 @@ app.get("/pa/save-revision/:uid", verifyPAToken, async (req, res) => {
   res.json({ ok: true, revision: data.revision, updatedAt: data.updatedAt });
 });
 
-// Open Seas Mythics use real elapsed time and a server-owned exponential draw.
-// Time advances only while the authoritative cloud save has active Open Seas
-// automation. A pending reward is tied to one of those active zones.
+// Mythics use real elapsed time and a server-owned exponential draw. Time advances
+// only while the authoritative cloud save has active Open Seas automation or working
+// Submarines in the Abyss; the clock runs once however many zones are active.
+// A pending reward is tied to one of those active zones.
 app.get('/pa/mythic/status', verifyPAToken, async (req, res) => {
   const uid = res.locals.paUid as string;
   // Serialize this player's status/claim requests. This is only a narrow race-condition
@@ -2583,12 +2584,12 @@ app.get('/pa/mythic/status', verifyPAToken, async (req, res) => {
   const elapsedMs = paMythicEligibleElapsed(lastEvalMs, nowMs, cooldownUntilMs);
   let previousActiveZones: string[] = [];
   try { previousActiveZones = JSON.parse(state.active_zones_json || '[]'); } catch { previousActiveZones = []; }
-  previousActiveZones = previousActiveZones.filter(id => !!PA_MYTHIC_ZONES[id]).slice(0, 2);
+  previousActiveZones = previousActiveZones.filter(id => !!PA_MYTHIC_ZONES[id]).slice(0, 4); // 2 Open Seas + 2 Abyss
   const ancientSignalsMult = paMythicAncientSignalsMult(save);
   let progress = paMythicAdvance(Number(state.hazard_progress) || 0, elapsedMs, previousFortune, previousActiveZones, ancientSignalsMult);
   let pending = !!state.pending || progress >= Number(state.hazard_target);
   let pendingZone = typeof state.pending_zone === 'string' ? state.pending_zone : null;
-  if (pending && !pendingZone) pendingZone = paMythicPendingZone(previousActiveZones);
+  if (pending) pendingZone = paMythicResolvePendingZone(pendingZone, previousActiveZones, activeZones);
   await query(
     `UPDATE pa_mythic_state SET fortune_level=$2, fortune_high_water=$3, hazard_progress=$4,
        last_eval_at=now(), pending=$5, pending_zone=$6, active_zones_json=$7, updated_at=now() WHERE uid=$1`,
@@ -2604,7 +2605,7 @@ app.get('/pa/mythic/status', verifyPAToken, async (req, res) => {
   }
   let event: any = null;
 
-  if (claim && pending && pendingZone === zone && activeZones.includes(zone)) {
+  if (claim && pending && pendingZone && paMythicCanClaim(zone, pendingZone, activeZones)) {
     // The conditional update makes delivery single-use even if two devices claim together.
     const consumed = await query(
       `UPDATE pa_mythic_state SET pending=false, pending_zone=NULL, hazard_progress=0, hazard_target=$2,
@@ -2631,7 +2632,7 @@ app.get('/pa/mythic/status', verifyPAToken, async (req, res) => {
         // Global discoverer count for the catch popup's "N players have found this before you"
         // line — one row per player per item (PK uid,item_id), so COUNT(*) is exact.
         const globalRows = await query(`SELECT COUNT(*)::int AS n FROM pa_mythic_items WHERE item_id=$1`, [itemId]);
-        event = { itemId, isFirst:caught === 1, zone, globalPlayerCount: Number(globalRows?.[0]?.n) || 0, yourCatchCount: caught };
+        event = { itemId, isFirst:caught === 1, zone:pendingZone, globalPlayerCount: Number(globalRows?.[0]?.n) || 0, yourCatchCount: caught };
         pending = false;
         progress = 0;
       }
