@@ -3917,14 +3917,14 @@ export async function getActiveAciCompetition(): Promise<any | null> {
 }
 
 export async function createAciCompetition(
-  compId: string, nameIndex: number, prevCompId: string | null
+  compId: string, nameIndex: number, prevCompId: string | null, rules = 'v0_1_14' // 'rules2' = the new island (aciIsland.ts)
 ): Promise<any> {
   if (!pool) throw new Error('DB unavailable');
   const r = await pool.query(
-    `INSERT INTO aci_competitions (comp_id, name_index, starts_at, ends_at, prev_comp_id)
-     VALUES ($1, $2, now(), now() + INTERVAL '24 hours', $3)
+    `INSERT INTO aci_competitions (comp_id, name_index, starts_at, ends_at, prev_comp_id, name_pool_version)
+     VALUES ($1, $2, now(), now() + INTERVAL '24 hours', $3, $4)
      RETURNING *`,
-    [compId, nameIndex, prevCompId]
+    [compId, nameIndex, prevCompId, rules]
   );
   return r.rows[0];
 }
@@ -3936,6 +3936,17 @@ export async function getAciResult(compId: string, uid: string): Promise<any | n
     [compId, uid]
   );
   return r.rows[0] ?? null;
+}
+
+// The fish behind a result, for the new island. Old and broken entries simply have none.
+function _aciCatch(r: any): { fish_id: string; weight_mg: number; length_mm: number; t: number } {
+  let j: any = {};
+  try { j = (typeof r.result_json === 'string' ? JSON.parse(r.result_json) : r.result_json) || {}; } catch {}
+  return {
+    fish_id: r.fish_id || '', weight_mg: Number(j.weightMg) || 0,
+    length_mm: Math.round((Number(j.sizeQ) || 0) / 3000 * (Number(j.maxDisplaySize) || 0)),
+    t: r.recorded_at ? new Date(r.recorded_at).getTime() : 0,
+  };
 }
 
 export async function getAciLeaderboard(
@@ -3952,7 +3963,8 @@ export async function getAciLeaderboard(
             ) AS display_name,
             score_rank::text AS score_rank,
             RANK() OVER (ORDER BY score_rank::bigint DESC) AS rank,
-            (r.uid = $2) AS is_self
+            (r.uid = $2) AS is_self,
+            r.fish_id, r.result_json, r.recorded_at
      FROM aci_results r
      LEFT JOIN pa_save_data s ON s.uid = r.uid
      WHERE comp_id = $1 AND score_rank > 0
@@ -3966,6 +3978,7 @@ export async function getAciLeaderboard(
     display_name: r.display_name,
     score_rank:   r.score_rank,
     is_self:      r.is_self,
+    ..._aciCatch(r),
   }));
 
   const selfInTop = rows.some(r => r.is_self);
@@ -3981,7 +3994,8 @@ export async function getAciLeaderboard(
               score_rank::text AS score_rank,
               (SELECT COUNT(*) + 1 FROM aci_results r2
                WHERE r2.comp_id = $1 AND r2.score_rank::bigint > r.score_rank::bigint
-                 AND NOT EXISTS (SELECT 1 FROM aci_winner_cooldowns wc2 WHERE wc2.comp_id = $1 AND wc2.uid = r2.uid)) AS rank
+                 AND NOT EXISTS (SELECT 1 FROM aci_winner_cooldowns wc2 WHERE wc2.comp_id = $1 AND wc2.uid = r2.uid)) AS rank,
+              r.fish_id, r.result_json, r.recorded_at
        FROM aci_results r
        LEFT JOIN pa_save_data s ON s.uid = r.uid
        WHERE comp_id = $1 AND r.uid = $2 AND score_rank > 0
@@ -3994,6 +4008,7 @@ export async function getAciLeaderboard(
         display_name: self.rows[0].display_name,
         score_rank:   self.rows[0].score_rank,
         is_self:      true,
+        ..._aciCatch(self.rows[0]),
       };
     }
   }

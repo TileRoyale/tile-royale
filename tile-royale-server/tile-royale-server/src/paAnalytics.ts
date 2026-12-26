@@ -1589,6 +1589,31 @@ canvas{width:100%!important;height:120px!important}
         </div>
       </div>
 
+      <!-- Old or new Anglers Competition Island: saved on its own -->
+      <div class="section-block">
+        <div class="section-title">Anglers Competition Island: old or new</div>
+        <div style="font-size:11px;color:#8b949e;padding:0 10px 10px">
+          Decides which island the next competition uses. A running competition always ends the way it started.
+          The leaderboard, the month, the rewards and the trophies stay the same. While the new island is on,
+          players with an older version are asked to update when they open the game.
+        </div>
+        <table style="width:100%"><tbody>
+          <tr><td style="color:#8b949e;width:240px;padding:6px 10px">Now</td>
+              <td id="acinew-state" style="font-weight:600">Loading…</td></tr>
+          <tr><td style="color:#8b949e;padding:6px 10px">Versions in the stores</td>
+              <td id="acinew-ready"></td></tr>
+          <tr><td style="color:#8b949e;padding:6px 10px">New island from (blank = right now)</td>
+              <td><input type="datetime-local" id="acinew-start" style="width:200px"></td></tr>
+          <tr><td style="color:#8b949e;padding:6px 10px">Until (blank = stays on)</td>
+              <td><input type="datetime-local" id="acinew-end" style="width:200px"></td></tr>
+        </tbody></table>
+        <div id="acinew-status" style="margin:10px 10px 0;display:none;padding:8px 12px;border-radius:6px;font-size:12px"></div>
+        <div style="padding:10px">
+          <button class="btn-primary" onclick="saveAciNew(true)" style="padding:8px 18px;font-size:13px">Use the new island</button>
+          <button onclick="saveAciNew(false)" style="margin-left:8px;padding:8px 18px;font-size:13px">Back to the old island</button>
+        </div>
+      </div>
+
       <!-- Anti-autoclicker drop limits -->
       <div class="section-block">
         <div class="section-title">Anti-Autoclicker Drop Limits <span style="font-size:11px;color:#8b949e;font-weight:400">(daily max fields: 0 = unlimited)</span></div>
@@ -2446,6 +2471,7 @@ async function loadConfig() {
     document.getElementById('cfg-seagullBase').value   = cfg.seagullBaitBaseCost ?? 10000;
     document.getElementById('cfg-costScale').value     = cfg.costScaleMult ?? 1.22;
     _seasonFill(cfg.frozenHiveSeason);
+    _aciNewLoad();
     document.getElementById('cfg-geodeChance').value        = cfg.geodeChance        ?? (1/500);
     document.getElementById('cfg-geodeMaxHeld').value       = cfg.geodeMaxHeld       ?? 1;
     document.getElementById('cfg-geodeDailyMax').value      = cfg.geodeDailyMax      ?? 0;
@@ -2484,8 +2510,8 @@ function _seasonFill(season) {
   document.getElementById('season-end').value   = open || later ? _seasonLocal(end) : '';
 }
 
-function _seasonStatus(msg, ok) {
-  const el = document.getElementById('season-status');
+function _seasonStatus(msg, ok, id) {
+  const el = document.getElementById(id || 'season-status');
   el.textContent = msg;
   el.style.display = 'block';
   el.style.background = ok ? '#1a3a1a' : '#3a1a1a';
@@ -2510,6 +2536,48 @@ async function saveSeasonOffer(show) {
     _seasonFill((await res.json()).config.frozenHiveSeason);
     _seasonStatus(show ? 'Saved.' : 'Saved. The offer is hidden.', true);
   } catch(e) { _seasonStatus('Save failed: ' + e.message, false); }
+}
+
+// Old or new Anglers Competition Island (/admin/pa/aci/new).
+function _aciNewFill(s) {
+  const now = Date.now(), plan = s.plan, text = ms => _seasonLocal(ms).replace('T', ' ');
+  const planned = plan && !(plan.endsAt && now >= plan.endsAt), on = planned && s.ready && now >= plan.startsAt;
+  const state = document.getElementById('acinew-state'), ready = document.getElementById('acinew-ready');
+  let msg = s.now === 2 ? 'NEW island' : 'Old island';
+  if (s.endsAt) msg += ' until ' + text(s.endsAt);
+  if (on && s.now !== 2) msg += ', then the new one';
+  else if (planned && now < plan.startsAt) msg += '. The new one is planned from ' + text(plan.startsAt);
+  else if (planned && !s.ready) msg += '. Switched on, but it waits for the versions below';
+  else if (!on && s.now === 2) msg += ', then the old one';
+  state.textContent = msg;
+  state.style.color = s.now === 2 ? '#3fb950' : planned ? '#d29922' : '#8b949e';
+  ready.textContent = (s.ready ? 'Ready' : 'NOT READY, the switch has no effect yet') + ': Android ' + s.stores.android + ' (needs ' + s.needs.android + '), iOS ' + s.stores.ios + ' (needs ' + s.needs.ios + ')';
+  ready.style.color = s.ready ? '#3fb950' : '#d29922';
+  document.getElementById('acinew-start').value = planned ? _seasonLocal(plan.startsAt) : '';
+  document.getElementById('acinew-end').value   = planned && plan.endsAt ? _seasonLocal(plan.endsAt) : '';
+}
+
+async function _aciNewLoad() {
+  try {
+    const res = await fetch('/admin/pa/aci/new', {cache:'no-store'});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    _aciNewFill(await res.json());
+  } catch(e) { document.getElementById('acinew-state').textContent = 'Failed to load: ' + e.message; }
+}
+
+async function saveAciNew(on) {
+  let plan = { startsAt: null };
+  if (on) {
+    const from = document.getElementById('acinew-start').value, until = document.getElementById('acinew-end').value;
+    plan = { startsAt: from ? new Date(from).getTime() : Date.now(), endsAt: until ? new Date(until).getTime() : null };
+    if (plan.endsAt && (plan.endsAt <= plan.startsAt || plan.endsAt <= Date.now())) return _seasonStatus('The end must be later than the start and later than now. Nothing was saved.', false, 'acinew-status');
+  }
+  try {
+    const res = await fetch('/admin/pa/aci/new', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(plan) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    _aciNewFill(await res.json());
+    _seasonStatus(on ? 'Saved.' : 'Saved. The next competition uses the old island.', true, 'acinew-status');
+  } catch(e) { _seasonStatus('Save failed: ' + e.message, false, 'acinew-status'); }
 }
 
 async function saveConfig() {

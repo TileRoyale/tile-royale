@@ -27,7 +27,7 @@ import { initDb, getRankingsWeekly, getRankingsAllTime, getPlayerStats, getDbSta
   ACI_MONTHLY_BEST_DAYS, ACI_MONTHLY_DIAMONDS, syncAciCooldownsForRange, getAciMonthlyStandings,
   isAciMonthFinalized, finalizeAciMonth, getAciMonthlyWinners, getAciMonthlyUnackedGrants, ackAciMonthlyGrant } from "./db";
 import * as firebaseAdmin from "firebase-admin";
-import { actBoard, actSubmit } from "./paAciTest";
+import { ACI_ISLAND_FISH, ACI_MAX_WEIGHT_MG, ACI_NEW_FIRST_ANDROID, ACI_NEW_FIRST_IOS, ACI_RULES_2, aciMinVersion, aciNewReady, aciPlan, aciPlanActive, aciRulesOf, aciScoreError } from "./aciIsland";
 import { PA_CC_MYTHIC_ITEMS, PA_CC_MYTHIC_ZONES, paCcMythicRouteCfg, paCcMythicMeanMs, paCcMythicClaim, paCcMythicNormCfg, paCcMythicRoutePeriods, paCcMythicEligibleRoutes, paCcMythicSettledAt } from "./paMythic";
 import { PA_MYTHIC_COOLDOWN_MS, PA_MYTHIC_ZONES, paFortuneRaw, paMythicActiveZones, paMythicAdvance, paMythicCanClaim, paMythicResolvePendingZone, paMythicAncientSignalsMult, paMythicEligibleElapsed, paMythicMeanDays, paMythicPick, paMythicTarget } from "./paMythic";
 import { publishCanvasBobber, lookupCanvasBobber, canvasLookupAllowed } from "./paCanvasBobber";
@@ -2989,6 +2989,8 @@ app.get("/pa/version", (req, res) => {
     : isLegacyIOS
       ? { minClientVersion: PA_IOS_MIN_CLIENT_VERSION, latestVersion: null }
     : { minClientVersion: PA_MIN_CLIENT_VERSION, latestVersion: PA_LATEST_VERSION };
+  // While the new Anglers Competition Island is on, everybody needs a version that has it.
+  payload.minClientVersion = aciMinVersion(payload.minClientVersion as string, payload.latestVersion as string | null, isIOS, _aciRules2Live);
   if (PA_ANNOUNCEMENT) payload.announcement = PA_ANNOUNCEMENT;
   res.json(payload);
 });
@@ -3039,6 +3041,8 @@ const PA_CONFIG_DEFAULTS: Record<string, unknown> = {
   saleConfig:                null,
   // Seasonal offer of the Frozen Pearl Hives: { startsAt, endsAt } in ms; null = not on sale
   frozenHiveSeason:          null,
+  // New Anglers Competition Island: { startsAt, endsAt } in ms, null = the old one (src/aciIsland.ts)
+  aciNew:                    null,
   // Anti-autoclicker drop tuning (geode / trophy fish / message-in-a-bottle).
   // 0 or null for a "DailyMax" field means unlimited (no daily cap enforced).
   geodeChance:               1/500,    // per-cast drop chance in Maelstrom cavern zones
@@ -3074,6 +3078,8 @@ app.get("/pa/config", async (_req, res) => {
         cfg.communityEvent = null;
       }
     }
+    // Practice Mode of the game follows this: only what is on right now, never a planned date.
+    if (!aciPlanActive(cfg.aciNew, _aciNewIsReady())) cfg.aciNew = null;
     res.json(cfg);
   } catch {
     res.json(PA_CONFIG_DEFAULTS);
@@ -3329,7 +3335,7 @@ app.post('/pa/community/contribute', verifyPAToken, async (req, res) => {
       if (!activeComp) {
         const nameIndex = Math.floor(Math.random() * (ACI_COMPETITION_NAMES as string[]).length);
         const compId    = require('crypto').randomUUID() as string;
-        await createAciCompetition(compId, nameIndex, null);
+        await createAciCompetition(compId, nameIndex, null, await _aciNextRules());
       }
     }
   }
@@ -3480,7 +3486,27 @@ for (const f of ACI_FISH_DATA) {
   else if (_aciNormalPools[f.rarity]) _aciNormalPools[f.rarity].push(f);
 }
 
-const _aciValidFishIds = new Set(ACI_FISH_DATA.map(f => f.fishId));
+const _aciValidFishIds = new Set([...ACI_FISH_DATA.map(f => f.fishId), ...ACI_ISLAND_FISH]);
+
+// Is a competition with the new rules running? Kept in memory for /pa/version, refreshed every 2 minutes and by /pa/aci/comp.
+let _aciRules2Live = false;
+const _aciNewIsReady = () => aciNewReady(PA_LATEST_VERSION, PA_IOS_LATEST_VERSION);
+// The rules of the next competition. If the setting cannot be read, it is the old ones.
+async function _aciNextRules(): Promise<string | undefined> {
+  try { return aciPlanActive((await getPARemoteConfig()).aciNew, _aciNewIsReady()) ? ACI_RULES_2 : undefined; }
+  catch (e) { console.error('[ACI] Could not read the rules setting:', e); return undefined; }
+}
+// Winner of the competition before this one, for the sign on the new island.
+let _aciLastWinner: { compId: string; last: { name: string; fishId: string; weightMg: number } | null } | null = null;
+async function _aciGetLastWinner(comp: any) {
+  if (_aciLastWinner?.compId === comp.comp_id) return _aciLastWinner!.last;
+  try {
+    const prev = await query(`SELECT comp_id FROM aci_competitions WHERE starts_at < $1 AND ends_at <= now() ORDER BY starts_at DESC LIMIT 1`, [comp.starts_at]);
+    const top = prev?.[0] ? (await getAciLeaderboard(prev[0].comp_id, '')).rows[0] : null;
+    _aciLastWinner = { compId: comp.comp_id, last: top ? { name: top.display_name, fishId: top.fish_id, weightMg: top.weight_mg } : null };
+    return _aciLastWinner.last;
+  } catch (e) { console.error('[ACI] Last winner failed:', e); return null; }
+}
 
 function _aciWtRand<T extends { weight:number }>(table: T[]): T {
   const total = table.reduce((s, e) => s + e.weight, 0);
@@ -3545,6 +3571,7 @@ async function _aciAutoRenew(): Promise<void> {
     const aciGoalEventId = await getAciGoalComplete();
     if (!aciGoalEventId) return; // ACI itself not unlocked yet — nothing to renew
     const activeComp = await getActiveAciCompetition();
+    _aciRules2Live = aciRulesOf(activeComp) === 2;
     if (activeComp) return;
     const prevRow = (await dbPool.query(
       `SELECT comp_id, name_index FROM aci_competitions ORDER BY starts_at DESC LIMIT 1`
@@ -3554,7 +3581,7 @@ async function _aciAutoRenew(): Promise<void> {
     do { nameIdx = Math.floor(Math.random() * ACI_COMPETITION_NAMES.length); }
     while (nameIdx === prevIdx && ACI_COMPETITION_NAMES.length > 1);
     const compId = _aciUUID();
-    await createAciCompetition(compId, nameIdx, prevRow?.comp_id ?? null);
+    _aciRules2Live = aciRulesOf(await createAciCompetition(compId, nameIdx, prevRow?.comp_id ?? null, await _aciNextRules())) === 2;
     console.log(`[ACI] Auto-started competition ${compId} ("${ACI_COMPETITION_NAMES[nameIdx]}")`);
   } catch (e) {
     console.error('[ACI] Auto-renew failed:', e);
@@ -3575,7 +3602,10 @@ app.get('/pa/aci/comp', verifyPAToken, async (req, res) => {
     getAciGoalComplete(),
     getActiveAciCompetition(),
   ]);
-  if (!comp) {
+  const rules = aciRulesOf(comp);
+  _aciRules2Live = rules === 2;
+  // A game without the new island cannot take part in a competition with the new rules: for it there is none.
+  if (!comp || (rules === 2 && req.query.rules !== '2')) {
     return res.json({
       ok: true, comp: null,
       aciGoalComplete: !!aciGoalEventId,
@@ -3592,6 +3622,7 @@ app.get('/pa/aci/comp', verifyPAToken, async (req, res) => {
       name:      ACI_COMPETITION_NAMES[comp.name_index] || 'Competition',
       startsAt:  comp.starts_at,
       endsAt:    comp.ends_at,
+      ...(req.query.rules === '2' ? { rules, last: rules === 2 ? await _aciGetLastWinner(comp) : null } : {}),
     },
     aciGoalComplete: !!aciGoalEventId,
     participated:    !!participation,
@@ -3599,6 +3630,30 @@ app.get('/pa/aci/comp', verifyPAToken, async (req, res) => {
     winnerCooldown,
     serverTime:      Date.now(),
   });
+});
+
+// The switch between the old and the new island, for the admin page. GET shows it, POST { startsAt, endsAt } or
+// { startsAt: null } changes it. It decides about the NEXT competition; a running one always ends with its own rules.
+async function _aciNewState() {
+  const [cfg, comp] = await Promise.all([getPARemoteConfig(), getActiveAciCompetition()]);
+  return {
+    ok: true, plan: aciPlan(cfg.aciNew), ready: _aciNewIsReady(), now: aciRulesOf(comp),
+    endsAt: comp ? new Date(comp.ends_at).getTime() : null,
+    needs:  { android: ACI_NEW_FIRST_ANDROID, ios: ACI_NEW_FIRST_IOS },
+    stores: { android: PA_LATEST_VERSION, ios: PA_IOS_LATEST_VERSION },
+  };
+}
+app.get('/admin/pa/aci/new', paAdminMiddleware, async (_req, res) => {
+  try { res.json(await _aciNewState()); } catch (e) { res.status(500).json({ ok: false, error: String(e) }); }
+});
+app.post('/admin/pa/aci/new', paAdminMiddleware, express.json(), async (req, res) => {
+  const plan = aciPlan(req.body);
+  if (req.body?.startsAt != null && !plan) return res.status(400).json({ ok: false, error: 'invalid_time' });
+  if (plan?.endsAt && plan.endsAt <= plan.startsAt) return res.status(400).json({ ok: false, error: 'invalid_time' });
+  try {
+    await setPARemoteConfig({ ...(await getPARemoteConfig()), aciNew: plan });
+    res.json(await _aciNewState());
+  } catch (e) { res.status(500).json({ ok: false, error: String(e) }); }
 });
 
 // DELETE /admin/pa/aci/comp  — admin: end the active competition immediately
@@ -3625,7 +3680,7 @@ app.post('/pa/aci/comp/create', requireAdmin, async (req, res) => {
   do { nameIdx = Math.floor(Math.random() * ACI_COMPETITION_NAMES.length); }
   while (nameIdx === prevIdx && ACI_COMPETITION_NAMES.length > 1);
   const compId = _aciUUID();
-  await createAciCompetition(compId, nameIdx, null);
+  _aciRules2Live = aciRulesOf(await createAciCompetition(compId, nameIdx, null, await _aciNextRules())) === 2;
   res.json({ ok: true, compId, nameIndex: nameIdx, name: ACI_COMPETITION_NAMES[nameIdx] });
 });
 
@@ -3638,6 +3693,7 @@ app.post('/pa/aci/cast/start', verifyPAToken, async (req, res) => {
   if (!comp || comp.comp_id !== compId) {
     return res.json({ ok: false, error: 'competition_not_active' });
   }
+  if (aciRulesOf(comp) === 2) return res.json({ ok: false, error: 'update_required' });
   const biteDelayMs = 2000 + Math.floor(Math.random() * 3001);
   const dbPool = getPool();
   if (!dbPool) return res.status(503).json({ ok: false, error: 'db_unavailable' });
@@ -3790,8 +3846,8 @@ app.get('/pa/aci/leaderboard', verifyPAToken, async (req, res) => {
 // POST /pa/aci/score/submit  — submit a locally-cast personal-best score
 app.post('/pa/aci/score/submit', verifyPAToken, async (req, res) => {
   const uid    = res.locals.paUid as string;
-  const { compId, scoreRank, fishId, sizeQ, maxDisplaySize, weightMg } = req.body as {
-    compId?: string; scoreRank?: string; fishId?: unknown; sizeQ?: unknown; maxDisplaySize?: unknown; weightMg?: unknown;
+  const { compId, scoreRank, fishId, sizeQ, maxDisplaySize, weightMg, rules } = req.body as {
+    rules?: unknown; compId?: string; scoreRank?: string; fishId?: unknown; sizeQ?: unknown; maxDisplaySize?: unknown; weightMg?: unknown;
   };
   if (!compId || !scoreRank) return res.status(400).json({ ok: false, error: 'missing_fields' });
   // Validate scoreRank is a non-negative integer string (BigInt-safe)
@@ -3803,7 +3859,7 @@ app.post('/pa/aci/score/submit', verifyPAToken, async (req, res) => {
   const safeFishId = (typeof fishId === 'string' && _aciValidFishIds.has(fishId)) ? fishId : '';
   const safeSizeQ  = (typeof sizeQ === 'number' && Number.isInteger(sizeQ) && sizeQ >= 1 && sizeQ <= 3000) ? sizeQ : 0;
   const safeMaxDisplaySize = (typeof maxDisplaySize === 'number' && Number.isInteger(maxDisplaySize) && maxDisplaySize > 0 && maxDisplaySize <= 100_000) ? maxDisplaySize : 3000;
-  const safeWeightMg = (typeof weightMg === 'number' && Number.isFinite(weightMg) && weightMg >= 0 && weightMg <= 100_000_000) ? Math.round(weightMg) : 0;
+  const safeWeightMg = (typeof weightMg === 'number' && Number.isFinite(weightMg) && weightMg >= 0 && weightMg <= ACI_MAX_WEIGHT_MG) ? Math.round(weightMg) : 0;
   const resultJson = JSON.stringify({ sizeQ: safeSizeQ, maxDisplaySize: safeMaxDisplaySize, weightMg: safeWeightMg });
 
   const dbPool = getPool();
@@ -3811,15 +3867,17 @@ app.post('/pa/aci/score/submit', verifyPAToken, async (req, res) => {
 
   // Verify comp exists and hasn't ended
   const comp = await dbPool.query(
-    `SELECT comp_id, ends_at FROM aci_competitions WHERE comp_id=$1`, [compId]
+    `SELECT comp_id, ends_at, name_pool_version FROM aci_competitions WHERE comp_id=$1`, [compId]
   );
   if (!comp.rows[0]) return res.status(404).json({ ok: false, error: 'comp_not_found' });
   if (new Date(comp.rows[0].ends_at) <= new Date()) return res.status(400).json({ ok: false, error: 'competition_expired' });
+  const submitted = BigInt(scoreRank);
+  const refused = aciScoreError(aciRulesOf(comp.rows[0]), rules, submitted);
+  if (refused) return res.status(400).json({ ok: false, error: refused });
   if (await isAciWinnerCooldown(uid, compId)) {
     return res.json({ ok: true, winnerCooldown: true, bestScore: null });
   }
 
-  const submitted = BigInt(scoreRank);
   const existing  = (await dbPool.query(
     `SELECT score_rank::text AS score_rank, display_name FROM aci_results WHERE comp_id=$1 AND uid=$2`, [compId, uid]
   )).rows[0];
@@ -4882,16 +4940,6 @@ app.get('/pa/canvas-bobber/:shareCode', verifyPAToken, async (req, res) => {
   const r = await lookupCanvasBobber(query, req.params.shareCode);
   if (!r.ok) return res.status(r.status || 400).json({ ok: false, error: r.error });
   res.json({ ok: true, designData: r.designData });
-});
-
-// Test island ACITEST: results of the real players, own table, no rewards (src/paAciTest.ts).
-app.get('/pa/acitest/board', verifyPAToken, async (req, res) => {
-  const r = await actBoard(query, res.locals.paUid as string, req.query.day);
-  res.status(r.ok ? 200 : r.status).json(r);
-});
-app.post('/pa/acitest/result', verifyPAToken, express.json({ limit: '2kb' }), async (req, res) => {
-  const r = await actSubmit(query, res.locals.paUid as string, req.body);
-  res.status(r.ok ? 200 : r.status).json(r);
 });
 
 app.post("/pa/redeem", express.json(), async (req, res) => {

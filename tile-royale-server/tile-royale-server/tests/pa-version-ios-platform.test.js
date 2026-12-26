@@ -43,7 +43,7 @@ function extractVersionHandlerSrc() {
   const braceStart = serverSource.indexOf('{', arrowIdx);
   const raw = serverSource.slice(arrowIdx, _matchBraceEnd(serverSource, braceStart));
   // Strip the one TS-only type annotation so this runs as plain JS in the vm sandbox.
-  return raw.replace(': Record<string, unknown>', '');
+  return raw.replace(': Record<string, unknown>', '').replace(' as string | null', '').replace(' as string', '');
 }
 
 const constsSrc =
@@ -64,7 +64,7 @@ const IOS_MIN = constValue('PA_IOS_MIN_CLIENT_VERSION');
 const IOS_LATEST = constValue('PA_IOS_LATEST_VERSION');
 
 function makeHandler(announcement) {
-  const sandbox = { PA_ANNOUNCEMENT: announcement !== undefined ? announcement : null, console };
+  const sandbox = { PA_ANNOUNCEMENT: announcement !== undefined ? announcement : null, console, _aciRules2Live: false, aciMinVersion: min => min }; // the raised version: tests/pa-aci-island.test.ts
   const context = vm.createContext(sandbox);
   vm.runInContext(constsSrc + 'this.__handler = ' + handlerSrc + ';', context, { filename: 'index.ts (extracted /pa/version handler)' });
   return (query, origin) => {
