@@ -63,8 +63,8 @@ const ANDROID_LATEST = constValue('PA_LATEST_VERSION');
 const IOS_MIN = constValue('PA_IOS_MIN_CLIENT_VERSION');
 const IOS_LATEST = constValue('PA_IOS_LATEST_VERSION');
 
-function makeHandler(announcement) {
-  const sandbox = { PA_ANNOUNCEMENT: announcement !== undefined ? announcement : null, console, _aciRules2Live: false, aciMinVersion: min => min }; // the raised version: tests/pa-aci-island.test.ts
+function makeHandler(announcement, iosAnnouncement = null) {
+  const sandbox = { PA_ANNOUNCEMENT: announcement !== undefined ? announcement : null, PA_ANNOUNCEMENT_IOS: iosAnnouncement, console, _aciRules2Live: false, aciMinVersion: min => min }; // the raised version: tests/pa-aci-island.test.ts
   const context = vm.createContext(sandbox);
   vm.runInContext(constsSrc + 'this.__handler = ' + handlerSrc + ';', context, { filename: 'index.ts (extracted /pa/version handler)' });
   return (query, origin) => {
@@ -85,6 +85,12 @@ function test(name, fn) {
 }
 
 console.log('/pa/version platform-specific tests:');
+
+test('iOS gets its own announcement when one is set, Android keeps the shared one', () => {
+  const h = makeHandler({ minBuild: 1, texts: { en: 'shared' } }, { minBuild: 1, texts: { en: 'ios' } });
+  assert.equal(h({ platform: 'ios' }).announcement.texts.en, 'ios');
+  assert.equal(h({}).announcement.texts.en, 'shared');
+});
 
 test('no platform query param -> returns the Android/web min+latest pair', () => {
   const handler = makeHandler();
