@@ -1573,6 +1573,7 @@ canvas{width:100%!important;height:120px!important}
         <div style="font-size:11px;color:#8b949e;padding:0 10px 10px">
           Shows or hides the three Frozen Pearl Hives in the Diamond Store. No new build is needed.
           Players see the change the next time they open the store. The offer also closes by itself at the end time.
+          Each player can buy every hive 3 times per season. Only versions that know this limit show the offer.
         </div>
         <table style="width:100%"><tbody>
           <tr><td style="color:#8b949e;width:240px;padding:6px 10px">Now</td>
@@ -2470,7 +2471,7 @@ async function loadConfig() {
     document.getElementById('cfg-motdType').value      = cfg.motdType || 'info';
     document.getElementById('cfg-seagullBase').value   = cfg.seagullBaitBaseCost ?? 10000;
     document.getElementById('cfg-costScale').value     = cfg.costScaleMult ?? 1.22;
-    _seasonFill(cfg.frozenHiveSeason);
+    _seasonFill(cfg.frozenHiveSale);
     _aciNewLoad();
     document.getElementById('cfg-geodeChance').value        = cfg.geodeChance        ?? (1/500);
     document.getElementById('cfg-geodeMaxHeld').value       = cfg.geodeMaxHeld       ?? 1;
@@ -2493,7 +2494,7 @@ async function loadConfig() {
   } catch(e) { _cfgStatus('Failed to load config: ' + e.message, false); }
 }
 
-// Seasonal offer of the Frozen Pearl Hives (remote config key frozenHiveSeason: { startsAt, endsAt } in ms).
+// Seasonal offer of the Frozen Pearl Hives (remote config key frozenHiveSale: { startsAt, endsAt } in ms).
 function _seasonLocal(ms) {
   const d = new Date(ms), p = n => String(n).padStart(2, '0');
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
@@ -2530,10 +2531,10 @@ async function saveSeasonOffer(show) {
   }
   try {
     const res = await fetch('/admin/pa/config', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ frozenHiveSeason: season })
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ frozenHiveSale: season })
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    _seasonFill((await res.json()).config.frozenHiveSeason);
+    _seasonFill((await res.json()).config.frozenHiveSale);
     _seasonStatus(show ? 'Saved.' : 'Saved. The offer is hidden.', true);
   } catch(e) { _seasonStatus('Save failed: ' + e.message, false); }
 }
